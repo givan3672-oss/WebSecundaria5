@@ -1,0 +1,55 @@
+@import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap');
+@import "tailwindcss";
+
+@theme {
+  --font-sans: "Inter", "Helvetica Neue", Arial, ui-sans-serif, system-ui, sans-serif;
+  
+  --color-primary: #1e3a8a;
+  --color-secondary: #3b82f6;
+  --color-accent: #10b981;
+  --color-page-bg: #f1f5f9;
+  --color-text-main: #1e293b;
+  
+  --shadow-card: 0 4px 6px -1px rgba(0, 0, 0, 0.1), 0 2px 4px -1px rgba(0, 0, 0, 0.06);
+}
+
+@layer base {
+  body {
+    @apply font-sans bg-page-bg text-text-main antialiased;
+  }
+  
+  h1, h2, h3, h4 {
+    @apply font-bold text-primary tracking-tight;
+  }
+}
+
+@layer components {
+  .sleek-card {
+    @apply bg-white rounded-xl p-5 shadow-card border-none flex flex-col;
+  }
+  
+  .sleek-card-header {
+    @apply flex justify-between items-center mb-4 pb-2 border-b border-gray-100;
+  }
+  
+  .sleek-card-title {
+    @apply text-sm font-semibold uppercase tracking-wider text-primary;
+  }
+  
+  .sleek-btn-primary {
+    @apply bg-primary text-white px-4 py-2 rounded-lg font-medium transition-all hover:bg-secondary;
+  }
+}
+
+.sidebar-nav {
+  @apply w-64 bg-primary text-white flex flex-col p-6 h-screen sticky top-0;
+}
+
+.main-viewport {
+  @apply flex-grow flex flex-col min-h-screen w-full;
+}
+
+.header-sleek {
+  @apply h-[70px] bg-white flex items-center justify-between px-8 shadow-card z-10 sticky top-0;
+}
+

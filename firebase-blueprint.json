@@ -1,0 +1,134 @@
+{
+  "entities": {
+    "StudentLife": {
+      "title": "Registro de Vida Estudiantil",
+      "description": "Publicaciones sobre actividades y experiencias de los estudiantes.",
+      "type": "object",
+      "properties": {
+        "title": { "type": "string", "description": "Título de la publicación" },
+        "description": { "type": "string", "description": "Descripción del contenido" },
+        "type": { "type": "string", "enum": ["image", "video", "pdf"], "description": "Tipo de archivo adjunto" },
+        "url": { "type": "string", "format": "uri", "description": "URL del archivo multimedia" },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Fecha de creación" }
+      },
+      "required": ["title", "type", "url", "createdAt"]
+    },
+    "Grade": {
+      "title": "Grado Escolar",
+      "description": "Niveles educativos de la institución.",
+      "type": "object",
+      "properties": {
+        "level": { "type": "string", "description": "Nombre del grado (ej. 1ro, 2do)" },
+        "description": { "type": "string", "description": "Descripción general del nivel" }
+      },
+      "required": ["level"]
+    },
+    "Subject": {
+      "title": "Materia o Asignatura",
+      "description": "Materias impartidas en cada grado.",
+      "type": "object",
+      "properties": {
+        "gradeId": { "type": "string", "description": "ID del grado al que pertenece" },
+        "name": { "type": "string", "description": "Nombre de la materia" },
+        "description": { "type": "string", "description": "Descripción de la materia" },
+        "files": { 
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "name": { "type": "string" },
+              "url": { "type": "string" },
+              "type": { "type": "string", "enum": ["image", "pdf"] }
+            }
+          }
+        }
+      },
+      "required": ["gradeId", "name"]
+    },
+    "Project": {
+      "title": "Proyecto Escolar",
+      "description": "Proyectos realizados por la comunidad educativa.",
+      "type": "object",
+      "properties": {
+        "title": { "type": "string" },
+        "description": { "type": "string" },
+        "category": { "type": "string" },
+        "fileUrl": { "type": "string" },
+        "date": { "type": "string", "format": "date-time" }
+      },
+      "required": ["title", "description", "date"]
+    },
+    "News": {
+      "title": "Noticia Institucional",
+      "description": "Novedades, pensamientos y comunicados.",
+      "type": "object",
+      "properties": {
+        "title": { "type": "string" },
+        "content": { "type": "string" },
+        "type": { "type": "string", "enum": ["photo", "video", "pdf", "link", "thought"] },
+        "mediaUrl": { "type": "string" },
+        "externalLink": { "type": "string" },
+        "date": { "type": "string", "format": "date-time" }
+      },
+      "required": ["title", "type", "date"]
+    },
+    "Event": {
+      "title": "Evento Escolar",
+      "description": "Agenda de eventos de la escuela.",
+      "type": "object",
+      "properties": {
+        "title": { "type": "string" },
+        "description": { "type": "string" },
+        "date": { "type": "string", "format": "date" },
+        "time": { "type": "string" },
+        "imageUrl": { "type": "string" }
+      },
+      "required": ["title", "date", "time"]
+    },
+    "ContactMessage": {
+      "title": "Mensaje de Contacto",
+      "description": "Dudas y solicitudes recibidas por el sitio.",
+      "type": "object",
+      "properties": {
+        "name": { "type": "string" },
+        "email": { "type": "string" },
+        "subject": { "type": "string" },
+        "message": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["name", "email", "message", "createdAt"]
+    },
+    "Config": {
+      "title": "Configuración del Sitio",
+      "description": "Variables globales como el tour virtual y calendario SEP.",
+      "type": "object",
+      "properties": {
+        "virtualTourUrl": { "type": "string" },
+        "sepCalendarUrl": { "type": "string" },
+        "schoolRulesUrl": { "type": "string" },
+        "heroImageUrl": { "type": "string", "description": "Imagen de cabecera para la sección Hero" }
+      }
+    },
+    "User": {
+      "title": "Usuario",
+      "description": "Perfiles de usuario para administración.",
+      "type": "object",
+      "properties": {
+        "email": { "type": "string" },
+        "role": { "type": "string", "enum": ["admin", "viewer"] }
+      },
+      "required": ["email", "role"]
+    }
+  },
+  "firestore": {
+    "/student_life/{id}": { "schema": "StudentLife", "description": "Publicaciones de vida estudiantil" },
+    "/grades/{id}": { "schema": "Grade", "description": "Grados escolares" },
+    "/subjects/{id}": { "schema": "Subject", "description": "Materias por grado" },
+    "/projects/{id}": { "schema": "Project", "description": "Proyectos escolares" },
+    "/news/{id}": { "schema": "News", "description": "Noticias y pensamientos" },
+    "/events/{id}": { "schema": "Event", "description": "Agenda de eventos" },
+    "/contact_messages/{id}": { "schema": "ContactMessage", "description": "Mensajes de visitantes" },
+    "/config/general": { "schema": "Config", "description": "Configuración global de la escuela" },
+    "/users/{uid}": { "schema": "User", "description": "Usuarios con roles" }
+  }
+}
