@@ -1,13 +1,14 @@
-@import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap');
+@import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Playfair+Display:ital,wght@0,700;0,900;1,700&display=swap');
 @import "tailwindcss";
 
 @theme {
   --font-sans: "Inter", "Helvetica Neue", Arial, ui-sans-serif, system-ui, sans-serif;
+  --font-serif: "Playfair Display", ui-serif, Georgia, Cambria, "Times New Roman", Times, serif;
   
-  --color-primary: #1e3a8a;
-  --color-secondary: #3b82f6;
-  --color-accent: #10b981;
-  --color-page-bg: #f1f5f9;
+  --color-primary: #1F3C5D; /* Dark blue matching image */
+  --color-secondary: #E11D48; /* Red buttons */
+  --color-accent: #CA8A04; /* Yellowish gold for eyebrow */
+  --color-page-bg: #F8FAFC;
   --color-text-main: #1e293b;
   
   --shadow-card: 0 4px 6px -1px rgba(0, 0, 0, 0.1), 0 2px 4px -1px rgba(0, 0, 0, 0.06);
@@ -19,7 +20,7 @@
   }
   
   h1, h2, h3, h4 {
-    @apply font-bold text-primary tracking-tight;
+    @apply tracking-tight;
   }
 }
 

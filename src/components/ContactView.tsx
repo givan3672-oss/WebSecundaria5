@@ -1,11 +1,15 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import { motion } from 'motion/react';
-import { addDoc, collection } from 'firebase/firestore';
-import { db } from '../firebase';
+import { addDoc, collection, doc, onSnapshot } from 'firebase/firestore';
+import { db, auth } from '../firebase';
+import { handleFirestoreError, OperationType } from '../lib/errorHandlers';
 import { 
   Send, Mail, Phone, MapPin, 
-  MessageSquare, User, Info, CheckCircle2
+  MessageSquare, User, Info, CheckCircle2,
+  Hash, Globe
 } from 'lucide-react';
+
+import LoadingScreen from './LoadingScreen';
 
 export default function ContactView() {
   const [formData, setFormData] = useState({
@@ -15,6 +19,18 @@ export default function ContactView() {
     message: ''
   });
   const [status, setStatus] = useState<'idle' | 'submitting' | 'success' | 'error'>('idle');
+  const [config, setConfig] = useState<any>(null);
+  const [loading, setLoading] = useState(true);
+
+  useEffect(() => {
+    const unsub = onSnapshot(doc(db, 'config', 'general'), (doc) => {
+      if (doc.exists()) {
+        setConfig(doc.data());
+      }
+      setLoading(false);
+    }, (err) => handleFirestoreError(err, OperationType.GET, 'config/general', auth));
+    return unsub;
+  }, []);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -29,10 +45,21 @@ export default function ContactView() {
       setFormData({ name: '', email: '', subject: 'General', message: '' });
       setTimeout(() => setStatus('idle'), 5000);
     } catch (err) {
-      console.error(err);
+      handleFirestoreError(err, OperationType.WRITE, 'contact_messages', auth);
       setStatus('error');
     }
   };
+
+  const getMapIframe = (url: string) => {
+    if (url.includes('<iframe')) {
+      // try to extract src
+      const match = url.match(/src="([^"]+)"/);
+      return match ? match[1] : url;
+    }
+    return url;
+  };
+
+  if (loading) return <LoadingScreen />;
 
   return (
     <motion.div 
@@ -54,9 +81,11 @@ export default function ContactView() {
             <h3 className="font-bold text-lg mb-4">Información Institucional</h3>
             <div className="space-y-6">
               {[
-                { icon: Mail, label: 'Email', value: 'contacto@secundaria.edu.mx' },
-                { icon: Phone, label: 'Teléfono', value: '+52 (55) 5555-5555' },
-                { icon: MapPin, label: 'Dirección', value: 'Av. Institución 123, Ciudad de México' },
+                { icon: Mail, label: 'Email', value: config?.contactEmail || 'contacto@secundaria.edu.mx' },
+                { icon: Phone, label: 'Teléfono', value: config?.contactPhone || '+52 (55) 5555-5555' },
+                { icon: MapPin, label: 'Dirección', value: config?.contactAddress || 'Av. Institución 123, Ciudad de México' },
+                ...(config?.schoolCCT ? [{ icon: Hash, label: 'C.C.T.', value: config.schoolCCT }] : []),
+                ...(config?.institutionInfo ? [{ icon: Globe, label: 'Datos Institucionales', value: config.institutionInfo }] : []),
               ].map((item, idx) => (
                 <div key={idx} className="flex items-start gap-4">
                   <div className="p-2 bg-slate-100 rounded-lg text-primary flex-shrink-0">
@@ -72,16 +101,26 @@ export default function ContactView() {
           </div>
 
           <div className="sleek-card overflow-hidden !p-0">
-            <img 
-              src="https://picsum.photos/seed/map/400/300?grayscale" 
-              alt="Ubicación" 
-              className="w-full h-48 object-cover opacity-60" 
-              referrerPolicy="no-referrer"
-            />
+            {config?.contactMapUrl ? (
+              <iframe 
+                src={getMapIframe(config.contactMapUrl)}
+                className="w-full h-48 sm:h-64 border-0"
+                allowFullScreen={false}
+                loading="lazy"
+                referrerPolicy="no-referrer-when-downgrade"
+              ></iframe>
+            ) : (
+              <img 
+                src="https://picsum.photos/seed/map/400/300?grayscale" 
+                alt="Ubicación" 
+                className="w-full h-48 object-cover opacity-60" 
+                referrerPolicy="no-referrer"
+              />
+            )}
             <div className="p-6">
-               <button className="w-full bg-slate-100 text-slate-600 py-3 rounded-lg text-xs font-bold hover:bg-slate-200 transition-colors uppercase tracking-widest">
+               <a href={config?.contactMapUrl ? (config.contactMapUrl.includes('iframe') ? '#' : config.contactMapUrl) : '#'} target="_blank" rel="noreferrer" className="block text-center w-full bg-slate-100 text-slate-600 py-3 rounded-lg text-xs font-bold hover:bg-slate-200 transition-colors uppercase tracking-widest">
                   Ver en Google Maps
-               </button>
+               </a>
             </div>
           </div>
         </div>

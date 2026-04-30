@@ -1,0 +1,142 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    
+    // ===============================================================
+    // Global Safety Net - Default Deny
+    // ===============================================================
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // ===============================================================
+    // Helper Functions
+    // ===============================================================
+    
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isSuperAdmin() {
+      return isSignedIn() && 
+             request.auth.token.email == "givan3672@gmail.com" && 
+             request.auth.token.email_verified == true;
+    }
+
+    function isVerified() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isDocAdmin() {
+      // Use get() to check role, but AVOID this helper inside the /users/{uid} block to prevent recursion
+      return isSignedIn() && (
+        isSuperAdmin() || 
+        get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role == 'admin'
+      );
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    // ===============================================================
+    // Collection-Specific Helpers
+    // ===============================================================
+
+    function isValidNews(data) {
+      return data.title is string && data.title.size() <= 200 &&
+             data.content is string && data.content.size() <= 10000 &&
+             data.type in ['photo', 'video', 'pdf', 'link', 'thought'] &&
+             (data.mediaUrl == null || (data.mediaUrl is string && data.mediaUrl.size() <= 500)) &&
+             (data.externalLink == null || (data.externalLink is string && data.externalLink.size() <= 500));
+    }
+
+    function isValidConfig(data) {
+      return (data.schoolName == null || (data.schoolName is string && data.schoolName.size() <= 100)) &&
+             (data.facebookUrl == null || (data.facebookUrl is string && data.facebookUrl.size() <= 500)) &&
+             (data.customLinkUrl == null || (data.customLinkUrl is string && data.customLinkUrl.size() <= 500));
+    }
+
+    // ===============================================================
+    // Rules
+    // ===============================================================
+
+    // Public CMS Collections (Institutional Content)
+    match /news/{newsId} {
+      allow read: if true;
+      allow create: if isDocAdmin() && isValidNews(incoming());
+      allow update: if isDocAdmin() && isValidNews(incoming());
+      allow delete: if isDocAdmin();
+    }
+
+    match /events/{eventId} {
+      allow read: if true;
+      allow create, update: if isDocAdmin();
+      allow delete: if isDocAdmin();
+    }
+
+    match /gallery/{imageId} {
+      allow read: if true;
+      allow create, update, delete: if isDocAdmin();
+    }
+
+    match /student_life/{itemId} {
+      allow read: if true;
+      allow create, update, delete: if isDocAdmin();
+    }
+
+    match /projects/{projectId} {
+      allow read: if true;
+      allow create, update, delete: if isDocAdmin();
+    }
+
+    match /grades/{gradeId} {
+      allow read: if true;
+      allow create, update, delete: if isDocAdmin();
+    }
+
+    match /subjects/{subjectId} {
+      allow read: if true;
+      allow create, update, delete: if isDocAdmin();
+    }
+
+    match /faqs/{faqId} {
+      allow read: if true;
+      allow create, update, delete: if isDocAdmin();
+    }
+
+    match /alerts/{alertId} {
+      allow read: if true;
+      allow create, update, delete: if isDocAdmin();
+    }
+
+    match /config/general {
+      allow read: if true;
+      allow write: if isDocAdmin() && isValidConfig(incoming());
+    }
+
+    // Contact Messages (Public write, Admin read)
+    match /contact_messages/{messageId} {
+      allow create: if true; // Potentially add captcha or rate limiting checks later
+      allow read, delete: if isDocAdmin();
+    }
+
+    // User Profile Management (Avoid recursion here!)
+    match /users/{uid} {
+      // Logic: You can read yourself if authenticated. SuperAdmins can read anyone.
+      // We explicitly AVOID calling isDocAdmin() here because it calls get(/users/...)
+      allow read: if isSignedIn() && (request.auth.uid == uid || isSuperAdmin());
+      
+      // Only SuperAdmin can promote/demote/create institutional users
+      allow write: if isSuperAdmin();
+    }
+  }
+}

@@ -1,36 +1,86 @@
 import React, { useState, useEffect } from 'react';
 import { motion, AnimatePresence } from 'motion/react';
 import { collection, query, orderBy, onSnapshot } from 'firebase/firestore';
-import { db } from '../firebase';
+import { db, auth } from '../firebase';
+import { handleFirestoreError, OperationType } from '../lib/errorHandlers';
 import { 
   GraduationCap, FileText, Search, 
-  Tag, Calendar, ArrowUpRight, Folder
+  Tag, Calendar, ArrowUpRight, Folder, Download
 } from 'lucide-react';
 import { Project } from '../types';
 import { format } from 'date-fns';
 import { es } from 'date-fns/locale';
 
+import LoadingScreen from './LoadingScreen';
+
 export default function ProjectsView() {
   const [projects, setProjects] = useState<Project[]>([]);
   const [search, setSearch] = useState('');
-  const [selectedCategory, setSelectedCategory] = useState('Todas');
+  const [selectedCategories, setSelectedCategories] = useState<string[]>(['Todas']);
+  const [loading, setLoading] = useState(true);
 
   useEffect(() => {
     const q = query(collection(db, 'projects'), orderBy('date', 'desc'));
     const unsub = onSnapshot(q, (snap) => {
       setProjects(snap.docs.map(d => ({ id: d.id, ...d.data() } as Project)));
-    });
+      setLoading(false);
+    }, (err) => handleFirestoreError(err, OperationType.LIST, 'projects', auth));
     return () => unsub();
   }, []);
 
-  const categories = ['Todas', ...Array.from(new Set(projects.map(p => p.category)))];
+  const categories: string[] = ['Todas'];
+  for (const p of projects) {
+    if (p.category && !categories.includes(p.category)) {
+      categories.push(p.category);
+    }
+  }
+
+  const toggleCategory = (cat: string) => {
+    if (cat === 'Todas') {
+      setSelectedCategories(['Todas']);
+      return;
+    }
+
+    setSelectedCategories(prev => {
+      const newCats = prev.filter(c => c !== 'Todas');
+      if (newCats.includes(cat)) {
+        const filtered = newCats.filter(c => c !== cat);
+        return filtered.length === 0 ? ['Todas'] : filtered;
+      } else {
+        return [...newCats, cat];
+      }
+    });
+  };
 
   const filteredProjects = projects.filter(p => {
     const matchesSearch = p.title.toLowerCase().includes(search.toLowerCase()) || 
                          p.description.toLowerCase().includes(search.toLowerCase());
-    const matchesCategory = selectedCategory === 'Todas' || p.category === selectedCategory;
+    const matchesCategory = selectedCategories.includes('Todas') || selectedCategories.includes(p.category);
     return matchesSearch && matchesCategory;
   });
+
+  const handleDownloadFile = async (url: string, filename: string) => {
+    try {
+      const response = await fetch(url);
+      const blob = await response.blob();
+      const blobUrl = window.URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = blobUrl;
+      a.download = filename;
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      window.URL.revokeObjectURL(blobUrl);
+    } catch (e) {
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = filename;
+      a.target = '_blank';
+      a.click();
+    }
+  };
+
+  if (loading) return <LoadingScreen />;
 
   return (
     <motion.div 
@@ -59,9 +109,9 @@ export default function ProjectsView() {
             {categories.map((cat) => (
               <button
                 key={cat}
-                onClick={() => setSelectedCategory(cat)}
+                onClick={() => toggleCategory(cat)}
                 className={`px-3 py-1.5 rounded-md text-xs font-bold transition-all ${
-                  selectedCategory === cat ? 'bg-primary text-white shadow-md' : 'text-slate-500 hover:bg-slate-50'
+                  selectedCategories.includes(cat) ? 'bg-primary text-white shadow-md' : 'text-slate-500 hover:bg-slate-50'
                 }`}
               >
                 {cat}
@@ -104,9 +154,12 @@ export default function ProjectsView() {
                     <Calendar size={12} /> {format(project.date, 'MMMM yyyy', { locale: es })}
                    </span>
                   {project.fileUrl && (
-                    <a href={project.fileUrl} target="_blank" className="flex items-center gap-1 bg-primary text-white px-4 py-2 rounded-lg text-xs font-bold hover:bg-secondary transition-colors">
-                      Documento <ArrowUpRight size={14} />
-                    </a>
+                    <button 
+                      onClick={() => handleDownloadFile(project.fileUrl!, project.title)}
+                      className="flex items-center gap-1 bg-primary text-white px-4 py-2 rounded-lg text-xs font-bold hover:bg-secondary transition-colors"
+                    >
+                      Descargar PDF <Download size={14} />
+                    </button>
                   )}
                 </div>
               </div>

@@ -1,5 +1,16 @@
 {
   "entities": {
+    "Gallery": {
+      "title": "Galería de Fotos",
+      "description": "Fotos para la galería de vida estudiantil.",
+      "type": "object",
+      "properties": {
+        "url": { "type": "string", "format": "uri", "description": "URL de la imagen" },
+        "caption": { "type": "string", "description": "Pie de foto o descripción" },
+        "createdAt": { "type": "number", "description": "Fecha de subida" }
+      },
+      "required": ["url", "createdAt"]
+    },
     "StudentLife": {
       "title": "Registro de Vida Estudiantil",
       "description": "Publicaciones sobre actividades y experiencias de los estudiantes.",
@@ -100,13 +111,22 @@
     },
     "Config": {
       "title": "Configuración del Sitio",
-      "description": "Variables globales como el tour virtual y calendario SEP.",
+      "description": "Variables globales como el tour virtual, calendario y textos del Hero.",
       "type": "object",
       "properties": {
         "virtualTourUrl": { "type": "string" },
         "sepCalendarUrl": { "type": "string" },
         "schoolRulesUrl": { "type": "string" },
-        "heroImageUrl": { "type": "string", "description": "Imagen de cabecera para la sección Hero" }
+        "heroImageUrl": { "type": "string" },
+        "heroStudentsImageUrl": { "type": "string" },
+        "heroTitle": { "type": "string" },
+        "heroSubtitle": { "type": "string" },
+        "heroBadge": { "type": "string" },
+        "heroPrimaryBtnText": { "type": "string" },
+        "heroSecondaryBtnText": { "type": "string" },
+        "facebookUrl": { "type": "string" },
+        "customLinkName": { "type": "string", "description": "Nombre del enlace personalizado" },
+        "customLinkUrl": { "type": "string", "description": "URL del enlace personalizado" }
       }
     },
     "User": {
@@ -121,6 +141,7 @@
     }
   },
   "firestore": {
+    "/gallery/{id}": { "schema": "Gallery", "description": "Galería de fotos de vida estudiantil" },
     "/student_life/{id}": { "schema": "StudentLife", "description": "Publicaciones de vida estudiantil" },
     "/grades/{id}": { "schema": "Grade", "description": "Grados escolares" },
     "/subjects/{id}": { "schema": "Subject", "description": "Materias por grado" },

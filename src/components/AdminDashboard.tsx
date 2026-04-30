@@ -4,19 +4,21 @@ import {
   collection, addDoc, deleteDoc, doc, 
   updateDoc, onSnapshot, query, orderBy, setDoc 
 } from 'firebase/firestore';
-import { ref, uploadBytes, getDownloadURL } from 'firebase/storage';
-import { db, storage } from '../firebase';
+import { db, auth } from '../firebase';
+import { handleFirestoreError, OperationType } from '../lib/errorHandlers';
 import { 
   Users, BookOpen, GraduationCap, Newspaper, 
   Mail, Calendar as CalendarIcon, Settings, Plus, Trash2, 
-  Edit2, Save, X, Eye, Video, FileText, 
+  Edit2, Save, X, Eye, Video, FileText, Play, Facebook,
   Image as ImageIcon, Link as LinkIcon, ExternalLink, Globe as GlobeIcon,
-  Upload
+  AlertTriangle, HelpCircle, LogIn
 } from 'lucide-react';
 import { 
   StudentLifeItem, Grade, Subject, Project, 
-  NewsItem, SchoolEvent, ContactMessage, SchoolConfig 
+  NewsItem, SchoolEvent, ContactMessage, SchoolConfig,
+  FAQ, AlertBanner, GalleryImage
 } from '../types';
+import { getDirectLink, getYouTubeEmbedId, getVimeoEmbedId } from '../lib/utils';
 
 export default function AdminDashboard() {
   const [activeTab, setActiveTab] = useState('config');
@@ -25,6 +27,15 @@ export default function AdminDashboard() {
     <div className="flex flex-col lg:flex-row gap-8 min-h-screen">
       {/* Admin Sidebar */}
       <div className="w-full lg:w-64 space-y-2">
+        {!auth.currentUser && (
+          <div className="mb-4 p-4 bg-amber-50 border border-amber-200 rounded-2xl text-amber-700 text-xs flex flex-col gap-2 shadow-sm">
+            <div className="flex items-center gap-2 font-bold uppercase tracking-wider">
+              <LogIn size={14} /> Modo Local (Mock)
+            </div>
+            <p>Has iniciado sesión con credenciales manuales. Los cambios <b>NO se guardarán</b> en la base de datos real.</p>
+            <p className="font-bold underline">Usa el botón "Acceso con Google" en el Login para persistir cambios.</p>
+          </div>
+        )}
         <div className="mb-8 px-4">
           <h2 className="text-xl font-bold flex items-center gap-2">
             <Settings size={20} className="text-secondary" />
@@ -36,7 +47,9 @@ export default function AdminDashboard() {
         <div className="space-y-1">
           {[
             { id: 'config', label: 'General', icon: Settings },
+            { id: 'avisos', label: 'Avisos y FAQ', icon: AlertTriangle },
             { id: 'vida', label: 'Vida Estudiantil', icon: Users },
+            { id: 'galeria', label: 'Galería', icon: ImageIcon },
             { id: 'academico', label: 'Académico', icon: BookOpen },
             { id: 'proyectos', label: 'Proyectos', icon: GraduationCap },
             { id: 'noticias', label: 'Noticias', icon: Newspaper },
@@ -63,7 +76,9 @@ export default function AdminDashboard() {
       <div className="flex-grow">
         <AnimatePresence mode="wait">
           {activeTab === 'config' && <ConfigManager key="config" />}
+          {activeTab === 'avisos' && <ExtrasManager key="avisos" />}
           {activeTab === 'vida' && <StudentLifeManager key="vida" />}
+          {activeTab === 'galeria' && <GalleryManager key="galeria" />}
           {activeTab === 'academico' && <AcademicManager key="academico" />}
           {activeTab === 'proyectos' && <ProjectManager key="proyectos" />}
           {activeTab === 'noticias' && <NewsManager key="noticias" />}
@@ -78,11 +93,37 @@ export default function AdminDashboard() {
 // --- SUB-COMPONENTS ---
 
 function ConfigManager() {
-  const [config, setConfig] = useState<SchoolConfig>({ virtualTourUrl: '', sepCalendarUrl: '', schoolRulesUrl: '', heroImageUrl: '' });
+  const [config, setConfig] = useState<SchoolConfig>({ 
+    virtualTourUrl: '', 
+    sepCalendarUrl: '', 
+    schoolRulesUrl: '', 
+    heroImageUrl: '',
+    heroStudentsImageUrl: '',
+    inscriptionsUrl: '',
+    scholarshipsUrl: '',
+    uniformPdfUrl: '',
+    uniformImageUrl: '',
+    customLinkName: '',
+    customLinkUrl: '',
+    heroTitle: 'Formando líderes del mañana',
+    heroSubtitle: 'Educación secundaria de excelencia con enfoque en valores, innovación y desarrollo académico integral.',
+    heroBadge: 'Inscripciones Abiertas 2025-2026',
+    quickLinks: [
+      { title: 'Noticias', subtitle: 'Novedades', icon: 'Newspaper', link: 'noticias', color: 'bg-red-50 text-red-500' },
+      { title: 'Eventos', subtitle: 'Agenda escolar', icon: 'Calendar', link: 'noticias', color: 'bg-yellow-50 text-yellow-600' },
+      { title: 'Calendario', subtitle: 'Ciclo oficial', icon: 'Calendar', link: 'sep', color: 'bg-blue-50 text-blue-600' },
+      { title: 'Reglamento', subtitle: 'Normativa', icon: 'FileText', link: 'rules', color: 'bg-emerald-50 text-emerald-600' },
+    ]
+  });
   const [loading, setLoading] = useState(true);
   const [uploadingImage, setUploadingImage] = useState(false);
+  const [uploadingStudents, setUploadingStudents] = useState(false);
   const [uploadingRules, setUploadingRules] = useState(false);
   const [uploadingCalendar, setUploadingCalendar] = useState(false);
+  const [uploadingTourVideo, setUploadingTourVideo] = useState(false);
+  const [uploadingInscriptions, setUploadingInscriptions] = useState(false);
+  const [uploadingUniformPdf, setUploadingUniformPdf] = useState(false);
+  const [uploadingUniformImage, setUploadingUniformImage] = useState(false);
 
   useEffect(() => {
     return onSnapshot(doc(db, 'config', 'general'), (doc) => {
@@ -92,28 +133,17 @@ function ConfigManager() {
   }, []);
 
   const handleFileUpload = async (e: React.ChangeEvent<HTMLInputElement>, path: string, field: keyof SchoolConfig, setLoader: (val: boolean) => void) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
-    setLoader(true);
-    try {
-      const storageRef = ref(storage, path);
-      await uploadBytes(storageRef, file);
-      const url = await getDownloadURL(storageRef);
-      const updatedConfig = { ...config, [field]: url };
-      setConfig(updatedConfig);
-      await setDoc(doc(db, 'config', 'general'), updatedConfig);
-      alert('Archivo actualizado correctamente');
-    } catch (err) {
-      console.error(err);
-      alert('Error al subir archivo');
-    } finally {
-      setLoader(false);
-    }
+    alert("Las subidas directas han sido deshabilitadas. Por favor, pega un enlace (URL) de Google Drive, OneDrive o YouTube.");
   };
 
   const saveConfig = async () => {
-    await setDoc(doc(db, 'config', 'general'), config);
-    alert('Configuración guardada exitosamente');
+    try {
+      await setDoc(doc(db, 'config', 'general'), config);
+      alert('Configuración guardada exitosamente');
+    } catch (err) {
+      handleFirestoreError(err, OperationType.WRITE, 'config/general', auth);
+      alert('Error: No se pudo guardar la configuración. Verifique que haya iniciado sesión con Google como Administrador.');
+    }
   };
 
   return (
@@ -130,36 +160,48 @@ function ConfigManager() {
             <div className="flex flex-col gap-3">
               {config.heroImageUrl && (
                 <div className="relative aspect-video rounded-xl overflow-hidden border border-slate-100 bg-slate-50 group">
-                  <img src={config.heroImageUrl} className="w-full h-full object-cover" referrerPolicy="no-referrer" />
-                  <div className="absolute inset-0 bg-black/40 opacity-0 group-hover:opacity-100 flex items-center justify-center transition-all">
-                     <ImageIcon className="text-white" size={32} />
+                  {getYouTubeEmbedId(config.heroImageUrl) ? (
+                    <iframe
+                      className="w-full h-full object-cover"
+                      src={`https://www.youtube.com/embed/${getYouTubeEmbedId(config.heroImageUrl)}?autoplay=0&mute=1&controls=0&modestbranding=1`}
+                      title="YouTube Preview"
+                    />
+                  ) : (
+                    <img src={getDirectLink(config.heroImageUrl)} className="w-full h-full object-cover" referrerPolicy="no-referrer" />
+                  )}
+                  <div className="absolute inset-0 bg-black/40 opacity-0 group-hover:opacity-100 flex items-center justify-center transition-all pointer-events-none">
+                     {getYouTubeEmbedId(config.heroImageUrl) ? <Video className="text-white" size={32} /> : <ImageIcon className="text-white" size={32} />}
                   </div>
                 </div>
               )}
-              <label className="cursor-pointer bg-slate-50 hover:bg-slate-100 border-2 border-dashed border-slate-200 p-4 rounded-xl flex flex-col items-center justify-center gap-2 transition-all">
-                <Upload size={24} className="text-slate-400" />
-                <span className="text-xs font-bold text-slate-500">
-                  {uploadingImage ? 'Subiendo archivo...' : 'Haz clic para seleccionar imagen'}
-                </span>
-                <input type="file" className="hidden" accept="image/*" onChange={(e) => handleFileUpload(e, 'config/hero_header.jpg', 'heroImageUrl', setUploadingImage)} disabled={uploadingImage} />
-              </label>
+              <input 
+                type="text" 
+                value={config.heroImageUrl || ''} 
+                onChange={e => setConfig({...config, heroImageUrl: e.target.value})}
+                className="w-full px-4 py-3 bg-slate-50 border border-slate-100 rounded-xl outline-none focus:ring-2 focus:ring-secondary/20 transition-all text-sm"
+                placeholder="URL de la imagen..."
+              />
             </div>
           </div>
 
           <div className="space-y-1">
-            <label className="text-[10px] font-bold text-slate-400 uppercase tracking-widest px-2">Video de Recorrido Virtual (YouTube)</label>
-            <div className="relative">
-              <GlobeIcon className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-300" size={16} />
+            <label className="text-[10px] font-bold text-slate-400 uppercase tracking-widest px-2">Imagen de Alumnos (Lado Derecho Hero)</label>
+            <div className="flex flex-col gap-3">
+              {config.heroStudentsImageUrl && (
+                <div className="relative aspect-video rounded-xl overflow-hidden border border-slate-100 bg-slate-50 group">
+                  <img src={getDirectLink(config.heroStudentsImageUrl)} className="w-full h-full object-cover" referrerPolicy="no-referrer" />
+                </div>
+              )}
               <input 
                 type="text" 
-                value={config.virtualTourUrl} 
-                onChange={e => setConfig({...config, virtualTourUrl: e.target.value})}
-                className="w-full pl-10 pr-4 py-3 bg-slate-50 border border-slate-100 rounded-xl outline-none focus:ring-2 focus:ring-secondary/20 focus:border-secondary transition-all text-sm"
-                placeholder="https://www.youtube.com/watch?v=..."
+                value={config.heroStudentsImageUrl || ''} 
+                onChange={e => setConfig({...config, heroStudentsImageUrl: e.target.value})}
+                className="w-full px-4 py-3 bg-slate-50 border border-slate-100 rounded-xl outline-none focus:ring-2 focus:ring-secondary/20 transition-all text-sm"
+                placeholder="URL de la imagen..."
               />
             </div>
           </div>
-          
+
           <div className="space-y-1">
             <label className="text-[10px] font-bold text-slate-400 uppercase tracking-widest px-2">Calendario Escolar SEP (URL o subir de PC)</label>
             <div className="flex flex-col gap-2">
@@ -173,13 +215,7 @@ function ConfigManager() {
                   placeholder="https://..."
                 />
               </div>
-              <label className="cursor-pointer bg-slate-50 hover:bg-slate-100 border-2 border-dashed border-slate-200 p-4 rounded-xl flex flex-col items-center justify-center gap-2 transition-all">
-                <Upload size={20} className="text-slate-400" />
-                <span className="text-xs font-bold text-slate-500">
-                  {uploadingCalendar ? 'Subiendo Calendario...' : 'Subir Calendario SEP (PDF)'}
-                </span>
-                <input type="file" className="hidden" accept="application/pdf" onChange={(e) => handleFileUpload(e, 'config/sep_calendar.pdf', 'sepCalendarUrl', setUploadingCalendar)} disabled={uploadingCalendar} />
-              </label>
+
             </div>
           </div>
 
@@ -193,13 +229,494 @@ function ConfigManager() {
                    <a href={config.schoolRulesUrl} target="_blank" rel="noreferrer" className="text-primary font-bold hover:underline">Ver</a>
                 </div>
               )}
-              <label className="cursor-pointer bg-slate-50 hover:bg-slate-100 border-2 border-dashed border-slate-200 p-4 rounded-xl flex flex-col items-center justify-center gap-2 transition-all">
-                <Upload size={20} className="text-slate-400" />
-                <span className="text-xs font-bold text-slate-500">
-                  {uploadingRules ? 'Subiendo PDF...' : 'Subir nuevo Reglamento (PDF)'}
-                </span>
-                <input type="file" className="hidden" accept="application/pdf" onChange={(e) => handleFileUpload(e, 'config/school_rules.pdf', 'schoolRulesUrl', setUploadingRules)} disabled={uploadingRules} />
-              </label>
+              <input 
+                type="text" 
+                value={config.schoolRulesUrl || ''} 
+                onChange={e => setConfig({...config, schoolRulesUrl: e.target.value})}
+                className="w-full px-4 py-3 bg-slate-50 border border-slate-100 rounded-xl outline-none focus:ring-2 focus:ring-secondary/20 transition-all text-sm"
+                placeholder="URL del documento PDF..."
+              />
+            </div>
+          </div>
+
+          <div className="space-y-1">
+            <label className="text-[10px] font-bold text-slate-400 uppercase tracking-widest px-2">Inscripciones (Requisitos PDF o URL)</label>
+            <div className="flex flex-col gap-2">
+              <input 
+                type="text" 
+                value={config.inscriptionsUrl || ''} 
+                onChange={e => setConfig({...config, inscriptionsUrl: e.target.value})}
+                className="w-full px-4 py-3 bg-slate-50 border border-slate-100 rounded-xl outline-none focus:ring-2 focus:ring-secondary/20 transition-all text-sm"
+                placeholder="https://..."
+              />
+
+            </div>
+          </div>
+
+          <div className="space-y-1">
+            <label className="text-[10px] font-bold text-slate-400 uppercase tracking-widest px-2">Becas (Link a convocatorias)</label>
+            <input 
+              type="text" 
+              value={config.scholarshipsUrl || ''} 
+              onChange={e => setConfig({...config, scholarshipsUrl: e.target.value})}
+              className="w-full px-4 py-3 bg-slate-50 border border-slate-100 rounded-xl outline-none focus:ring-2 focus:ring-secondary/20 transition-all text-sm"
+              placeholder="https://..."
+            />
+          </div>
+
+          <div className="space-y-1">
+            <label className="text-[10px] font-bold text-slate-400 uppercase tracking-widest px-2">Uniforme (PDF de guía)</label>
+            <div className="flex flex-col gap-2">
+              <input 
+                type="text" 
+                value={config.uniformPdfUrl || ''} 
+                onChange={e => setConfig({...config, uniformPdfUrl: e.target.value})}
+                className="w-full px-4 py-3 bg-slate-50 border border-slate-100 rounded-xl outline-none focus:ring-2 focus:ring-secondary/20 transition-all text-sm"
+                placeholder="URL del PDF..."
+              />
+
+            </div>
+          </div>
+
+          <div className="space-y-1">
+            <label className="text-[10px] font-bold text-slate-400 uppercase tracking-widest px-2">Uniforme (Imagen de muestra)</label>
+            <div className="flex flex-col gap-2">
+              {config.uniformImageUrl && (
+                <img src={config.uniformImageUrl} className="w-20 h-20 object-cover rounded-lg" />
+              )}
+              <input 
+                type="text" 
+                value={config.uniformImageUrl || ''} 
+                onChange={e => setConfig({...config, uniformImageUrl: e.target.value})}
+                className="w-full px-4 py-3 bg-slate-50 border border-slate-100 rounded-xl outline-none focus:ring-2 focus:ring-secondary/20 transition-all text-sm"
+                placeholder="URL de la imagen del uniforme..."
+              />
+            </div>
+          </div>
+
+          <div className="pt-4 border-t border-slate-50 flex flex-col gap-4">
+             <div className="space-y-1">
+                <label className="text-[10px] font-bold text-slate-400 uppercase tracking-widest px-2">Enlace Personalizado (Nombre)</label>
+                <input 
+                  type="text" 
+                  value={config.customLinkName || ''} 
+                  onChange={e => setConfig({...config, customLinkName: e.target.value})}
+                  className="w-full px-4 py-3 bg-slate-50 border border-slate-100 rounded-xl outline-none focus:ring-2 focus:ring-secondary/20 transition-all text-sm font-bold"
+                  placeholder="Ej. 'Plataforma PADRES' o 'Lista de Útiles'"
+                />
+             </div>
+             <div className="space-y-1">
+                <label className="text-[10px] font-bold text-slate-400 uppercase tracking-widest px-2">Enlace Personalizado (URL)</label>
+                <div className="relative">
+                  <LinkIcon className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-300" size={16} />
+                  <input 
+                    type="text" 
+                    value={config.customLinkUrl || ''} 
+                    onChange={e => setConfig({...config, customLinkUrl: e.target.value})}
+                    className="w-full pl-10 pr-4 py-3 bg-slate-50 border border-slate-100 rounded-xl outline-none focus:ring-2 focus:ring-secondary/20 transition-all text-sm"
+                    placeholder="https://..."
+                  />
+                </div>
+             </div>
+          </div>
+
+          <div className="space-y-1">
+            <label className="text-[10px] font-bold text-slate-400 uppercase tracking-widest px-2">Nombre de la Institución (Menú Lateral)</label>
+            <input 
+              type="text" 
+              value={config.schoolName || ''} 
+              onChange={e => setConfig({...config, schoolName: e.target.value})}
+              className="w-full px-4 py-3 bg-slate-50 border border-slate-100 rounded-xl outline-none focus:ring-2 focus:ring-secondary/20 transition-all text-sm"
+              placeholder="SECUNDARIA #5"
+            />
+          </div>
+
+          <div className="space-y-1">
+            <label className="text-[10px] font-bold text-slate-400 uppercase tracking-widest px-2">Subtítulo de la Institución</label>
+            <input 
+              type="text" 
+              value={config.sidebarSubtitle || ''} 
+              onChange={e => setConfig({...config, sidebarSubtitle: e.target.value})}
+              className="w-full px-4 py-3 bg-slate-50 border border-slate-100 rounded-xl outline-none focus:ring-2 focus:ring-secondary/20 transition-all text-sm"
+              placeholder="Sistema de Gestión Institucional"
+            />
+          </div>
+
+          <div className="grid grid-cols-2 gap-4">
+            <div className="space-y-1">
+              <label className="text-[10px] font-bold text-slate-400 uppercase tracking-widest px-2">Color Menú Lateral</label>
+              <input 
+                type="color" 
+                value={config.sidebarColor || '#1e3a8a'} 
+                onChange={e => setConfig({...config, sidebarColor: e.target.value})}
+                className="w-full h-12 bg-slate-50 border border-slate-100 rounded-xl cursor-pointer p-1"
+              />
+            </div>
+            <div className="space-y-1">
+              <label className="text-[10px] font-bold text-slate-400 uppercase tracking-widest px-2">Ancho Menú (px)</label>
+              <input 
+                type="number" 
+                value={config.sidebarWidth || 256} 
+                onChange={e => setConfig({...config, sidebarWidth: parseInt(e.target.value)})}
+                className="w-full px-4 py-3 bg-slate-50 border border-slate-100 rounded-xl outline-none focus:ring-2 focus:ring-secondary/20 transition-all text-sm"
+                placeholder="256"
+              />
+            </div>
+          </div>
+
+          <div className="border-t border-slate-100 pt-4 mt-6">
+            <h4 className="font-bold text-slate-800 mb-4">Estadísticas Inicio (Página Principal)</h4>
+            <div className="grid grid-cols-2 gap-4">
+              <div className="space-y-1">
+                <label className="text-[10px] font-bold text-slate-400 uppercase tracking-widest px-2">Aulas Modernas</label>
+                <input 
+                  type="text" 
+                  value={config.statsClassrooms || ''} 
+                  onChange={e => setConfig({...config, statsClassrooms: e.target.value})}
+                  className="w-full px-4 py-2 bg-slate-50 border border-slate-100 rounded-lg outline-none text-sm"
+                  placeholder="18"
+                />
+              </div>
+              <div className="space-y-1">
+                <label className="text-[10px] font-bold text-slate-400 uppercase tracking-widest px-2">Alumnos Activos</label>
+                <input 
+                  type="text" 
+                  value={config.statsStudents || ''} 
+                  onChange={e => setConfig({...config, statsStudents: e.target.value})}
+                  className="w-full px-4 py-2 bg-slate-50 border border-slate-100 rounded-lg outline-none text-sm"
+                  placeholder="450"
+                />
+              </div>
+              <div className="space-y-1">
+                <label className="text-[10px] font-bold text-slate-400 uppercase tracking-widest px-2">Docentes Líderes</label>
+                <input 
+                  type="text" 
+                  value={config.statsTeachers || ''} 
+                  onChange={e => setConfig({...config, statsTeachers: e.target.value})}
+                  className="w-full px-4 py-2 bg-slate-50 border border-slate-100 rounded-lg outline-none text-sm"
+                  placeholder="32"
+                />
+              </div>
+              <div className="space-y-1">
+                <label className="text-[10px] font-bold text-slate-400 uppercase tracking-widest px-2">Años de Historia</label>
+                <input 
+                  type="text" 
+                  value={config.statsYears || ''} 
+                  onChange={e => setConfig({...config, statsYears: e.target.value})}
+                  className="w-full px-4 py-2 bg-slate-50 border border-slate-100 rounded-lg outline-none text-sm"
+                  placeholder="42"
+                />
+              </div>
+            </div>
+          </div>
+
+          <div className="border-t border-slate-100 pt-4 mt-6">
+            <h4 className="font-bold text-slate-800 mb-4">Página de Contacto</h4>
+            <div className="space-y-4">
+              <div className="space-y-1">
+                <label className="text-[10px] font-bold text-slate-400 uppercase tracking-widest px-2">Correo Electrónico</label>
+                <input 
+                  type="email" 
+                  value={config.contactEmail || ''} 
+                  onChange={e => setConfig({...config, contactEmail: e.target.value})}
+                  className="w-full px-4 py-2 bg-slate-50 border border-slate-100 rounded-lg outline-none text-sm"
+                  placeholder="contacto@secundaria.edu.mx"
+                />
+              </div>
+              <div className="space-y-1">
+                <label className="text-[10px] font-bold text-slate-400 uppercase tracking-widest px-2">Teléfono</label>
+                <input 
+                  type="text" 
+                  value={config.contactPhone || ''} 
+                  onChange={e => setConfig({...config, contactPhone: e.target.value})}
+                  className="w-full px-4 py-2 bg-slate-50 border border-slate-100 rounded-lg outline-none text-sm"
+                  placeholder="+52 (55) 5555-5555"
+                />
+              </div>
+              <div className="space-y-1">
+                <label className="text-[10px] font-bold text-slate-400 uppercase tracking-widest px-2">Dirección Física</label>
+                <input 
+                  type="text" 
+                  value={config.contactAddress || ''} 
+                  onChange={e => setConfig({...config, contactAddress: e.target.value})}
+                  className="w-full px-4 py-2 bg-slate-50 border border-slate-100 rounded-lg outline-none text-sm"
+                  placeholder="Av. Institución 123, Ciudad de México"
+                />
+              </div>
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                <div className="space-y-1">
+                  <label className="text-[10px] font-bold text-slate-400 uppercase tracking-widest px-2">Clave de la Escuela (CCT)</label>
+                  <input 
+                    type="text" 
+                    value={config.schoolCCT || ''} 
+                    onChange={e => setConfig({...config, schoolCCT: e.target.value})}
+                    className="w-full px-4 py-2 bg-slate-50 border border-slate-100 rounded-lg outline-none text-sm"
+                    placeholder="Ej. 18DPR0000X"
+                  />
+                </div>
+                <div className="space-y-1">
+                  <label className="text-[10px] font-bold text-slate-400 uppercase tracking-widest px-2">Información Institucional Adicional</label>
+                  <input 
+                    type="text" 
+                    value={config.institutionInfo || ''} 
+                    onChange={e => setConfig({...config, institutionInfo: e.target.value})}
+                    className="w-full px-4 py-2 bg-slate-50 border border-slate-100 rounded-lg outline-none text-sm"
+                    placeholder="Turno, Zona Escolar, etc."
+                  />
+                </div>
+              </div>
+              <div className="space-y-1">
+                <label className="text-[10px] font-bold text-slate-400 uppercase tracking-widest px-2">Enlace o iFrame de Google Maps</label>
+                <input 
+                  type="text" 
+                  value={config.contactMapUrl || ''} 
+                  onChange={e => setConfig({...config, contactMapUrl: e.target.value})}
+                  className="w-full px-4 py-2 bg-slate-50 border border-slate-100 rounded-lg outline-none text-sm"
+                  placeholder="URL de imagen estática o URL del iframe de Maps"
+                />
+              </div>
+            </div>
+          </div>
+
+          <div className="border-t border-slate-100 pt-4 mt-6">
+            <h4 className="font-bold text-slate-800 mb-4">Textos del Encabezado (Hero)</h4>
+            <div className="space-y-4">
+              <div className="space-y-1">
+                <label className="text-[10px] font-bold text-slate-400 uppercase tracking-widest px-2">Badge Superior (ej. Inscripciones Abiertas)</label>
+                <input 
+                  type="text" 
+                  value={config.heroBadge || ''} 
+                  onChange={e => setConfig({...config, heroBadge: e.target.value})}
+                  className="w-full px-4 py-2 bg-slate-50 border border-slate-100 rounded-lg outline-none text-sm"
+                />
+              </div>
+              <div className="space-y-1">
+                <label className="text-[10px] font-bold text-slate-400 uppercase tracking-widest px-2">Título Principal (HTML soportado)</label>
+                <input 
+                  type="text" 
+                  value={config.heroTitle || ''} 
+                  onChange={e => setConfig({...config, heroTitle: e.target.value})}
+                  className="w-full px-4 py-2 bg-slate-50 border border-slate-100 rounded-lg outline-none text-sm"
+                />
+                <p className="text-[10px] text-slate-400 px-2 mt-1">Usa <code className="bg-slate-100 px-1 rounded">&lt;span className="text-secondary"&gt;Líderes&lt;/span&gt;</code> para destacar texto.</p>
+              </div>
+              <div className="space-y-1">
+                <label className="text-[10px] font-bold text-slate-400 uppercase tracking-widest px-2">Subtítulo</label>
+                <textarea 
+                  value={config.heroSubtitle || ''} 
+                  onChange={e => setConfig({...config, heroSubtitle: e.target.value})}
+                  className="w-full px-4 py-2 bg-slate-50 border border-slate-100 rounded-lg outline-none text-sm resize-none"
+                  rows={2}
+                />
+              </div>
+            </div>
+          </div>
+
+          <div className="border-t border-slate-100 pt-8 mt-8">
+            <div className="flex items-center gap-3 mb-6">
+              <div className="p-2 bg-secondary/10 rounded-lg text-secondary">
+                <Play size={20} />
+              </div>
+              <div>
+                <h4 className="font-bold text-slate-800 uppercase tracking-wider text-sm">Botón de Recorrido Virtual</h4>
+                <p className="text-[10px] text-slate-400 font-bold uppercase tracking-widest">Configuración del acceso al tour virtual</p>
+              </div>
+            </div>
+            
+            <div className="bg-slate-50 p-6 rounded-[2rem] border border-secondary/10 space-y-6">
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
+                <div className="space-y-1">
+                  <label className="text-[10px] font-bold text-slate-400 uppercase tracking-widest px-2">Texto del Botón</label>
+                  <input 
+                    type="text" 
+                    value={config.heroSecondaryBtnText || ''} 
+                    onChange={e => setConfig({...config, heroSecondaryBtnText: e.target.value})}
+                    className="w-full px-4 py-3 bg-white border border-slate-100 rounded-xl outline-none focus:ring-2 focus:ring-secondary/20 transition-all text-sm font-bold"
+                    placeholder="Recorrido Virtual"
+                  />
+                </div>
+                <div className="space-y-1">
+                  <label className="text-[10px] font-bold text-slate-400 uppercase tracking-widest px-2">Comportamiento del Botón</label>
+                  <select 
+                    value={config.heroSecondaryBtnLink === 'tour' ? 'tour' : 'link'} 
+                    onChange={e => {
+                      if (e.target.value === 'tour') {
+                        setConfig({...config, heroSecondaryBtnLink: 'tour'});
+                      } else {
+                        setConfig({...config, heroSecondaryBtnLink: ''});
+                      }
+                    }}
+                    className="w-full px-4 py-3 bg-white border border-slate-100 rounded-xl outline-none focus:ring-2 focus:ring-secondary/20 transition-all text-sm font-bold appearance-none"
+                  >
+                    <option value="tour">Abrir Ventana con Video (Tour)</option>
+                    <option value="link">Abrir Enlace Externo / Interno</option>
+                  </select>
+                </div>
+              </div>
+
+              {config.heroSecondaryBtnLink === 'tour' ? (
+                <div className="space-y-1">
+                  <label className="text-[10px] font-bold text-slate-400 uppercase tracking-widest px-2">Enlace del Video de YouTube (Para la Ventana)</label>
+                  <div className="relative">
+                    <Video className="absolute left-4 top-1/2 -translate-y-1/2 text-slate-300" size={18} />
+                    <input 
+                      type="text" 
+                      value={config.virtualTourUrl || ''} 
+                      onChange={e => setConfig({...config, virtualTourUrl: e.target.value})}
+                      className="w-full pl-12 pr-4 py-3 bg-white border border-slate-100 rounded-xl outline-none focus:ring-2 focus:ring-secondary/20 transition-all text-sm font-mono"
+                      placeholder="https://www.youtube.com/watch?v=..."
+                    />
+                  </div>
+                  <p className="text-[10px] text-slate-400 px-2 mt-1">Este video se reproducirá en un cuadro emergente al hacer clic.</p>
+                </div>
+              ) : (
+                <div className="space-y-1">
+                  <label className="text-[10px] font-bold text-slate-400 uppercase tracking-widest px-2">Enlace de Destino</label>
+                  <div className="relative">
+                    <LinkIcon className="absolute left-4 top-1/2 -translate-y-1/2 text-slate-300" size={18} />
+                    <input 
+                      type="text" 
+                      value={config.heroSecondaryBtnLink || ''} 
+                      onChange={e => setConfig({...config, heroSecondaryBtnLink: e.target.value})}
+                      className="w-full pl-12 pr-4 py-3 bg-white border border-slate-100 rounded-xl outline-none focus:ring-2 focus:ring-secondary/20 transition-all text-sm font-mono"
+                      placeholder="https://... o un nombre de sección (noticias, vida, etc)"
+                    />
+                  </div>
+                </div>
+              )}
+            </div>
+          </div>
+
+          <div className="border-t border-slate-100 pt-8 mt-8">
+            <div className="flex items-center gap-3 mb-6">
+              <div className="p-2 bg-primary/10 rounded-lg text-primary">
+                <Users size={20} />
+              </div>
+              <div>
+                <h4 className="font-bold text-slate-800 uppercase tracking-wider text-sm">Botón de Vida Estudiantil</h4>
+                <p className="text-[10px] text-slate-400 font-bold uppercase tracking-widest">Configuración del primer botón del Hero</p>
+              </div>
+            </div>
+            
+            <div className="bg-slate-50 p-6 rounded-[2rem] border border-primary/10 grid grid-cols-1 md:grid-cols-2 gap-6">
+              <div className="space-y-1">
+                <label className="text-[10px] font-bold text-slate-400 uppercase tracking-widest px-2">Texto del Botón</label>
+                <input 
+                  type="text" 
+                  value={config.heroPrimaryBtnText || ''} 
+                  onChange={e => setConfig({...config, heroPrimaryBtnText: e.target.value})}
+                  className="w-full px-4 py-3 bg-white border border-slate-100 rounded-xl outline-none focus:ring-2 focus:ring-primary/20 transition-all text-sm font-bold"
+                  placeholder="Vida Estudiantil"
+                />
+              </div>
+              <div className="space-y-1">
+                <label className="text-[10px] font-bold text-slate-400 uppercase tracking-widest px-2">Enlace (URL o Sección)</label>
+                <input 
+                  type="text" 
+                  value={config.heroPrimaryBtnLink || ''} 
+                  onChange={e => setConfig({...config, heroPrimaryBtnLink: e.target.value})}
+                  className="w-full px-4 py-3 bg-white border border-slate-100 rounded-xl outline-none focus:ring-2 focus:ring-primary/20 transition-all text-sm font-mono"
+                  placeholder="vida"
+                />
+              </div>
+              <div className="space-y-1">
+                <label className="text-[10px] font-bold text-slate-400 uppercase tracking-widest px-2">Texto Botón Facebook (Hero)</label>
+                <input 
+                  type="text" 
+                  value={config.heroFacebookBtnText || ''} 
+                  onChange={e => setConfig({...config, heroFacebookBtnText: e.target.value})}
+                  className="w-full px-4 py-3 bg-white border border-slate-100 rounded-xl outline-none focus:ring-2 focus:ring-[#1877F2]/20 transition-all text-sm font-bold"
+                  placeholder="Facebook"
+                />
+              </div>
+              <div className="space-y-1">
+                <label className="text-[10px] font-bold text-slate-400 uppercase tracking-widest px-2">Enlace de Facebook</label>
+                <div className="relative">
+                  <Facebook className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-300" size={16} />
+                  <input 
+                    type="text" 
+                    value={config.facebookUrl || ''} 
+                    onChange={e => setConfig({...config, facebookUrl: e.target.value})}
+                    className="w-full pl-10 pr-4 py-3 bg-white border border-slate-100 rounded-xl outline-none focus:ring-2 focus:ring-[#1877F2]/20 transition-all text-sm"
+                    placeholder="https://facebook.com/nuestra-escuela"
+                  />
+                </div>
+              </div>
+            </div>
+          </div>
+
+
+          <div className="border-t border-slate-100 pt-4 mt-6">
+            <h4 className="font-bold text-slate-800 mb-4">Botones de Acceso Rápido (Tarjetas)</h4>
+            <div className="space-y-6">
+              {(config.quickLinks || []).map((link, idx) => (
+                <div key={idx} className="bg-slate-50 p-4 rounded-xl space-y-3">
+                  <h5 className="font-bold text-sm text-slate-600">Botón {idx + 1}</h5>
+                  <div className="grid grid-cols-2 gap-4">
+                    <div className="space-y-1">
+                      <label className="text-[10px] font-bold text-slate-400 uppercase tracking-widest px-2">Título</label>
+                      <input 
+                        type="text" 
+                        value={link.title} 
+                        onChange={e => {
+                           const newLinks = [...(config.quickLinks || [])];
+                           newLinks[idx] = { ...link, title: e.target.value };
+                           setConfig({...config, quickLinks: newLinks});
+                        }}
+                        className="w-full px-3 py-2 border border-slate-200 rounded-lg outline-none text-xs"
+                      />
+                    </div>
+                    <div className="space-y-1">
+                      <label className="text-[10px] font-bold text-slate-400 uppercase tracking-widest px-2">Subtítulo</label>
+                      <input 
+                        type="text" 
+                        value={link.subtitle} 
+                        onChange={e => {
+                           const newLinks = [...(config.quickLinks || [])];
+                           newLinks[idx] = { ...link, subtitle: e.target.value };
+                           setConfig({...config, quickLinks: newLinks});
+                        }}
+                        className="w-full px-3 py-2 border border-slate-200 rounded-lg outline-none text-xs"
+                      />
+                    </div>
+                    <div className="space-y-1">
+                      <label className="text-[10px] font-bold text-slate-400 uppercase tracking-widest px-2">Icono</label>
+                      <select 
+                        value={link.icon} 
+                        onChange={e => {
+                           const newLinks = [...(config.quickLinks || [])];
+                           newLinks[idx] = { ...link, icon: e.target.value };
+                           setConfig({...config, quickLinks: newLinks});
+                        }}
+                        className="w-full px-3 py-2 border border-slate-200 rounded-lg outline-none text-xs"
+                      >
+                         <option value="Newspaper">Noticias</option>
+                         <option value="Calendar">Calendario</option>
+                         <option value="FileText">Documento / Reglamento</option>
+                         <option value="Users">Usuarios / Alumnos</option>
+                         <option value="Info">Información</option>
+                         <option value="Link">Enlace Genérico</option>
+                         <option value="Play">Video / Multimedia</option>
+                         <option value="CheckCircle">Check</option>
+                      </select>
+                    </div>
+                    <div className="space-y-1">
+                      <label className="text-[10px] font-bold text-slate-400 uppercase tracking-widest px-2">Enlace (URL o Interno)</label>
+                      <input 
+                        type="text" 
+                        value={link.link} 
+                        onChange={e => {
+                           const newLinks = [...(config.quickLinks || [])];
+                           newLinks[idx] = { ...link, link: e.target.value };
+                           setConfig({...config, quickLinks: newLinks});
+                        }}
+                        className="w-full px-3 py-2 border border-slate-200 rounded-lg outline-none text-xs"
+                        placeholder="https://... o interno (noticias, vida, sep, rules)"
+                      />
+                    </div>
+                  </div>
+                </div>
+              ))}
             </div>
           </div>
 
@@ -224,31 +741,23 @@ function StudentLifeManager() {
   }, []);
 
   const handleFileUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
-    setUploading(true);
-    try {
-      const storageRef = ref(storage, `student_life/${Date.now()}_${file.name}`);
-      await uploadBytes(storageRef, file);
-      const url = await getDownloadURL(storageRef);
-      setNewItem({ ...newItem, url });
-    } catch (err) {
-      console.error(err);
-      alert('Error al subir archivo');
-    } finally {
-      setUploading(false);
-    }
+    alert("Las subidas directas han sido deshabilitadas. Por favor, pega un enlace (URL) de Google Drive, OneDrive o YouTube.");
   };
 
   const handleAdd = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!newItem.url) return alert('Debes cargar un archivo o poner un enlace');
-    await addDoc(collection(db, 'student_life'), {
-      ...newItem,
-      createdAt: Date.now()
-    });
-    setNewItem({ type: 'image' });
-    alert('Publicado con éxito');
+    try {
+      await addDoc(collection(db, 'student_life'), {
+        ...newItem,
+        createdAt: Date.now()
+      });
+      setNewItem({ type: 'image' });
+      alert('Publicado con éxito');
+    } catch (err) {
+      handleFirestoreError(err, OperationType.WRITE, 'student_life', auth);
+      alert('Error: No se pudo guardar. Verifique su sesión con Google.');
+    }
   };
 
   const handleDelete = async (id: string) => {
@@ -289,22 +798,20 @@ function StudentLifeManager() {
             </div>
           </div>
           <div className="space-y-1">
-            <label className="text-[10px] font-bold text-slate-400 uppercase tracking-widest px-2">Recurso (URL o Cargar desde PC)</label>
+            <label className="text-[10px] font-bold text-slate-400 uppercase tracking-widest px-2">Enlace del Recurso (YouTube, Drive, etc)</label>
             <div className="flex flex-col md:flex-row gap-2">
-              <input 
-                placeholder="https://..." 
-                value={newItem.url || ''} 
-                onChange={e => setNewItem({...newItem, url: e.target.value})}
-                className="flex-grow px-4 py-2.5 bg-slate-50 border border-slate-100 rounded-lg outline-none focus:ring-2 focus:ring-secondary/20 text-sm"
-              />
-              <label className="cursor-pointer bg-secondary/10 hover:bg-secondary/20 text-primary px-4 py-2.5 rounded-lg flex items-center justify-center gap-2 text-sm font-bold transition-all border border-secondary/20 min-w-max">
-                {uploading ? 'Subiendo...' : (
-                  <>
-                    <Upload size={18} /> Subir de PC
-                  </>
-                )}
-                <input type="file" className="hidden" accept={newItem.type === 'pdf' ? 'application/pdf' : 'image/*'} onChange={handleFileUpload} disabled={uploading} />
-              </label>
+              <div className="relative flex-grow">
+                <LinkIcon className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-300" size={16} />
+                <input 
+                  placeholder="Pegar enlace aquí (ej: https://www.youtube.com/watch?v=...)" 
+                  value={newItem.url || ''} 
+                  onChange={e => setNewItem({...newItem, url: e.target.value})}
+                  className="w-full pl-10 pr-4 py-2.5 bg-slate-50 border border-slate-100 rounded-lg outline-none focus:ring-2 focus:ring-secondary/20 text-sm"
+                />
+              </div>
+              <div className="hidden md:flex items-center text-[10px] text-slate-400 italic max-w-xs leading-tight">
+                Usa enlaces públicos de Drive o YouTube para que todos puedan verlos.
+              </div>
             </div>
           </div>
           <div className="space-y-1">
@@ -326,7 +833,7 @@ function StudentLifeManager() {
         {items.map(item => (
           <div key={item.id} className="sleek-card flex flex-col group overflow-hidden">
             <div className="aspect-video bg-slate-100 rounded-lg mb-4 overflow-hidden relative border border-slate-100">
-              {item.type === 'image' && <img src={item.url} className="w-full h-full object-cover group-hover:scale-105 transition-transform" referrerPolicy="no-referrer" />}
+              {item.type === 'image' && <img src={getDirectLink(item.url)} className="w-full h-full object-cover group-hover:scale-105 transition-transform" referrerPolicy="no-referrer" />}
               <div className="absolute inset-0 flex items-center justify-center pointer-events-none">
                  {item.type === 'video' && <div className="p-3 bg-white/80 rounded-full shadow-lg"><Video className="text-primary" /></div>}
                  {item.type === 'pdf' && <div className="p-3 bg-white/80 rounded-full shadow-lg"><FileText className="text-secondary" /></div>}
@@ -361,6 +868,7 @@ function AcademicManager() {
   const [newFile, setNewFile] = useState({ name: '', url: '', type: 'pdf' as 'pdf' | 'image' });
   const [uploadingFile, setUploadingFile] = useState(false);
   const [targetSubjectId, setTargetSubjectId] = useState<string | null>(null);
+  const [editingFileIdx, setEditingFileIdx] = useState<number | null>(null);
 
   useEffect(() => {
     const unsubG = onSnapshot(collection(db, 'grades'), (snap) => {
@@ -402,7 +910,11 @@ function AcademicManager() {
         alert('Materia creada');
       }
       setNewSubject({ gradeId: newSubject.gradeId });
-    } catch (e) { console.error(e); alert('Error al guardar materia'); }
+    } catch (e) { 
+      console.error(e); 
+      handleFirestoreError(e, OperationType.WRITE, 'subjects', auth);
+      alert('Error al guardar materia. Asegúrate de haber iniciado sesión con Google.'); 
+    }
   };
 
   const deleteGrade = async (id: string) => {
@@ -415,15 +927,7 @@ function AcademicManager() {
   };
 
   const handleFileUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
-    setUploadingFile(true);
-    try {
-      const storageRef = ref(storage, `academico/${Date.now()}_${file.name}`);
-      await uploadBytes(storageRef, file);
-      const url = await getDownloadURL(storageRef);
-      setNewFile({ ...newFile, url, name: file.name });
-    } catch (err) { alert('Error al subir'); } finally { setUploadingFile(false); }
+    alert("Las subidas directas han sido deshabilitadas. Por favor, pega un enlace (URL) de Google Drive, OneDrive o YouTube.");
   };
 
   const addFileToSubject = async (subjectId: string) => {
@@ -431,10 +935,17 @@ function AcademicManager() {
     const subject = subjects.find(s => s.id === subjectId);
     if (!subject) return;
     
-    const updatedFiles = [...(subject.files || []), newFile];
+    let updatedFiles = [...(subject.files || [])];
+    if (editingFileIdx !== null) {
+      updatedFiles[editingFileIdx] = newFile;
+    } else {
+      updatedFiles.push(newFile);
+    }
+
     await updateDoc(doc(db, 'subjects', subjectId), { files: updatedFiles });
     setNewFile({ name: '', url: '', type: 'pdf' });
     setTargetSubjectId(null);
+    setEditingFileIdx(null);
   };
 
   const removeFileFromSubject = async (subjectId: string, idx: number) => {
@@ -514,8 +1025,16 @@ function AcademicManager() {
                       <Edit2 size={16} />
                    </button>
                    <button 
-                    onClick={() => setTargetSubjectId(targetSubjectId === s.id ? null : s.id!)} 
-                    className={`p-2 rounded-lg transition-colors ${targetSubjectId === s.id ? 'bg-primary text-white' : 'hover:bg-slate-50 text-slate-400'}`}
+                    onClick={() => {
+                      if (targetSubjectId === s.id && editingFileIdx === null) {
+                        setTargetSubjectId(null);
+                      } else {
+                        setTargetSubjectId(s.id!);
+                        setEditingFileIdx(null);
+                        setNewFile({ name: '', url: '', type: 'pdf' });
+                      }
+                    }} 
+                    className={`p-2 rounded-lg transition-colors ${targetSubjectId === s.id && editingFileIdx === null ? 'bg-primary text-white' : 'hover:bg-slate-50 text-slate-400'}`}
                    >
                     <Plus size={16} />
                    </button>
@@ -527,7 +1046,7 @@ function AcademicManager() {
 
               {targetSubjectId === s.id && (
                 <div className="bg-slate-50 p-4 rounded-xl mb-4 space-y-3 border border-slate-100">
-                   <p className="text-[10px] font-bold text-slate-500 uppercase">Añadir Archivo</p>
+                   <p className="text-[10px] font-bold text-slate-500 uppercase">{editingFileIdx !== null ? 'Editar Archivo' : 'Añadir Archivo'}</p>
                    <div className="grid grid-cols-2 gap-2">
                      <input className="text-xs p-2 rounded border" placeholder="Nombre visible" value={newFile.name} onChange={e => setNewFile({...newFile, name: e.target.value})} />
                      <select className="text-xs p-2 rounded border" value={newFile.type} onChange={e => setNewFile({...newFile, type: e.target.value as any})}>
@@ -542,20 +1061,33 @@ function AcademicManager() {
                         <input type="file" className="hidden" accept={newFile.type === 'pdf' ? 'application/pdf' : 'image/*'} onChange={handleFileUpload} disabled={uploadingFile} />
                      </label>
                    </div>
-                   <button onClick={() => addFileToSubject(s.id!)} className="w-full py-2 bg-primary text-white font-bold text-[10px] rounded uppercase tracking-wider">OK - Añadir a Materia</button>
+                   <button onClick={() => addFileToSubject(s.id!)} className="w-full py-2 bg-primary text-white font-bold text-[10px] rounded uppercase tracking-wider">{editingFileIdx !== null ? 'Guardar Cambios' : 'Añadir a Materia'}</button>
                 </div>
               )}
 
               <div className="space-y-2">
                 {s.files?.map((file, idx) => (
-                  <div key={idx} className="flex items-center justify-between p-2 bg-slate-50 rounded-lg text-[11px] group/file">
+                  <div key={idx} className="flex items-center justify-between p-2 bg-slate-50 rounded-lg text-[11px] group/file hover:bg-slate-100 transition-colors">
                     <div className="flex items-center gap-2 truncate text-slate-600">
                       {file.type === 'pdf' ? <FileText size={12} className="text-red-400" /> : <ImageIcon size={12} className="text-blue-400" />}
-                      <span className="truncate">{file.name}</span>
+                      <span className="truncate" title={file.url}>{file.name}</span>
                     </div>
-                    <button onClick={() => removeFileFromSubject(s.id!, idx)} className="text-slate-300 hover:text-red-500 transition-colors">
-                      <X size={12} />
-                    </button>
+                    <div className="flex items-center gap-1">
+                      <button 
+                        onClick={() => {
+                          setTargetSubjectId(s.id!);
+                          setEditingFileIdx(idx);
+                          setNewFile({ name: file.name, url: file.url, type: file.type || 'pdf' });
+                        }} 
+                        className="text-slate-300 hover:text-primary transition-colors p-1"
+                        title="Modificar PDF o enlace"
+                      >
+                        <Edit2 size={12} />
+                      </button>
+                      <button onClick={() => removeFileFromSubject(s.id!, idx)} className="text-slate-300 hover:text-red-500 transition-colors p-1" title="Eliminar">
+                        <Trash2 size={12} />
+                      </button>
+                    </div>
                   </div>
                 ))}
               </div>
@@ -570,38 +1102,53 @@ function AcademicManager() {
 // Basic realization for other managers, expanded similarly
 function ProjectManager() {
   const [items, setItems] = useState<Project[]>([]);
+  const [categories, setCategories] = useState<{id: string, name: string}[]>([]);
   const [newItem, setNewItem] = useState<Partial<Project>>({ category: 'General' });
+  const [newCat, setNewCat] = useState('');
   const [uploading, setUploading] = useState(false);
 
   useEffect(() => {
-    return onSnapshot(query(collection(db, 'projects'), orderBy('date', 'desc')), (snap) => {
+    const unsubProjects = onSnapshot(query(collection(db, 'projects'), orderBy('date', 'desc')), (snap) => {
       setItems(snap.docs.map(d => ({ id: d.id, ...d.data() } as Project)));
     });
+    const unsubCats = onSnapshot(collection(db, 'project_categories'), (snap) => {
+      const cats = snap.docs.map(d => ({ id: d.id, name: d.data().name })).sort((a, b) => a.name.localeCompare(b.name));
+      setCategories(cats);
+    });
+    return () => { unsubProjects(); unsubCats(); };
   }, []);
 
-  const handleFileUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
-    setUploading(true);
+  const addCategory = async () => {
+    if (!newCat.trim()) return;
     try {
-      const storageRef = ref(storage, `proyectos/${Date.now()}_${file.name}`);
-      await uploadBytes(storageRef, file);
-      const url = await getDownloadURL(storageRef);
-      setNewItem({ ...newItem, fileUrl: url });
-    } catch (err) {
-      console.error(err);
-      alert('Error al subir PDF');
-    } finally {
-      setUploading(false);
+      await addDoc(collection(db, 'project_categories'), { name: newCat.trim() });
+      setNewCat('');
+    } catch (err) { handleFirestoreError(err, OperationType.WRITE, 'project_categories', auth); }
+  };
+
+  const deleteCategory = async (id: string, name: string) => {
+    if (confirm(`¿Eliminar categoría "${name}"?`)) {
+      try {
+        await deleteDoc(doc(db, 'project_categories', id));
+      } catch (err) { handleFirestoreError(err, OperationType.DELETE, 'project_categories', auth); }
     }
+  };
+
+  const handleFileUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    alert("Las subidas directas han sido deshabilitadas. Por favor, pega un enlace (URL) de Google Drive, OneDrive o YouTube.");
   };
 
   const handleAdd = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!newItem.fileUrl) return alert('Debes cargar un PDF o poner un enlace');
-    await addDoc(collection(db, 'projects'), { ...newItem, date: Date.now() });
-    setNewItem({ category: 'General' });
-    alert('Proyecto agregado');
+    try {
+      await addDoc(collection(db, 'projects'), { ...newItem, date: Date.now() });
+      setNewItem({ category: 'General' });
+      alert('Proyecto agregado');
+    } catch (err) {
+      handleFirestoreError(err, OperationType.WRITE, 'projects', auth);
+      alert('Error al guardar proyecto. Verifique su sesión con Google.');
+    }
   };
 
   return (
@@ -620,27 +1167,59 @@ function ProjectManager() {
             </div>
             <div className="space-y-1">
               <label className="text-[10px] font-bold text-slate-400 uppercase tracking-widest px-2">Categoría</label>
-              <input placeholder="ej. Ciencia, Arte" value={newItem.category || ''} onChange={e => setNewItem({...newItem, category: e.target.value})} className="w-full px-4 py-2 bg-slate-50 border border-slate-100 rounded-lg text-sm" />
+              <select 
+                required
+                value={newItem.category || ''} 
+                onChange={e => setNewItem({...newItem, category: e.target.value})} 
+                className="w-full px-4 py-2 bg-slate-50 border border-slate-100 rounded-lg text-sm appearance-none"
+              >
+                <option value="">Seleccionar Categoría</option>
+                {categories.map(c => <option key={c.id} value={c.name}>{c.name}</option>)}
+                {categories.length === 0 && <option value="General">General</option>}
+              </select>
+            </div>
+          </div>
+          <div className="space-y-1 p-4 bg-slate-50 rounded-xl border border-dashed border-slate-200">
+            <label className="text-[10px] font-bold text-slate-400 uppercase tracking-widest px-2 block mb-2">Gestionar Categorías</label>
+            <div className="flex gap-2 mb-3">
+              <input 
+                placeholder="Nueva categoría..." 
+                value={newCat} 
+                onChange={e => setNewCat(e.target.value)}
+                className="flex-grow px-3 py-1.5 bg-white border border-slate-200 rounded-lg text-xs"
+              />
+              <button 
+                type="button"
+                onClick={addCategory}
+                className="px-3 py-1.5 bg-secondary text-white rounded-lg text-xs font-bold hover:bg-primary transition-all"
+              >
+                Añadir
+              </button>
+            </div>
+            <div className="flex flex-wrap gap-2">
+              {categories.map(c => (
+                <div key={c.id} className="flex items-center gap-2 bg-white border border-slate-100 px-2 py-1 rounded-md text-[10px] font-bold text-slate-600">
+                  {c.name}
+                  <button type="button" onClick={() => deleteCategory(c.id, c.name)} className="text-slate-300 hover:text-red-500 transition-colors">
+                    <Trash2 size={10} />
+                  </button>
+                </div>
+              ))}
             </div>
           </div>
           <div className="space-y-1">
-            <label className="text-[10px] font-bold text-slate-400 uppercase tracking-widest px-2">Archivo PDF (URL o Cargar desde PC)</label>
-            <div className="flex flex-col md:flex-row gap-2">
+            <label className="text-[10px] font-bold text-slate-400 uppercase tracking-widest px-2">Enlace del Proyecto (PDF)</label>
+            <div className="relative">
+              <LinkIcon className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-300" size={16} />
               <input 
+                required 
                 placeholder="https://..." 
                 value={newItem.fileUrl || ''} 
                 onChange={e => setNewItem({...newItem, fileUrl: e.target.value})} 
-                className="flex-grow px-4 py-2 bg-slate-50 border border-slate-100 rounded-lg text-sm" 
+                className="w-full pl-10 pr-4 py-2.5 bg-slate-50 border border-slate-100 rounded-lg text-sm shadow-inner" 
               />
-              <label className="cursor-pointer bg-secondary/10 hover:bg-secondary/20 text-primary px-4 py-2 rounded-lg flex items-center justify-center gap-2 text-xs font-bold transition-all border border-secondary/20 min-w-max">
-                {uploading ? 'Subiendo...' : (
-                  <>
-                    <Upload size={16} /> Subir PDF
-                  </>
-                )}
-                <input type="file" className="hidden" accept="application/pdf" onChange={handleFileUpload} disabled={uploading} />
-              </label>
             </div>
+            <p className="text-[10px] text-slate-400 px-2 mt-1 italic">Usa enlaces públicos de Google Drive.</p>
           </div>
           <div className="space-y-1">
             <label className="text-[10px] font-bold text-slate-400 uppercase tracking-widest px-2">Descripción</label>
@@ -713,7 +1292,18 @@ function NewsManager() {
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
             <div className="space-y-1">
               <label className="text-[10px] font-bold text-slate-400 uppercase tracking-widest px-2">URL Multimedia</label>
-              <input placeholder="https://..." value={newItem.mediaUrl || ''} onChange={e => setNewItem({...newItem, mediaUrl: e.target.value})} className="w-full px-4 py-2 bg-slate-50 border border-slate-100 rounded-lg text-sm" />
+              <div className="flex flex-col gap-2">
+                {newItem.mediaUrl && (
+                  <div className="w-full h-32 rounded-lg overflow-hidden border border-slate-100 bg-slate-50">
+                    {newItem.type === 'video' && getYouTubeEmbedId(newItem.mediaUrl) ? (
+                      <img src={`https://img.youtube.com/vi/${getYouTubeEmbedId(newItem.mediaUrl)}/hqdefault.jpg`} className="w-full h-full object-cover" />
+                    ) : (
+                      <img src={getDirectLink(newItem.mediaUrl)} className="w-full h-full object-cover" referrerPolicy="no-referrer" />
+                    )}
+                  </div>
+                )}
+                <input placeholder="https://..." value={newItem.mediaUrl || ''} onChange={e => setNewItem({...newItem, mediaUrl: e.target.value})} className="w-full px-4 py-2 bg-slate-50 border border-slate-100 rounded-lg text-sm" />
+              </div>
             </div>
             <div className="space-y-1">
               <label className="text-[10px] font-bold text-slate-400 uppercase tracking-widest px-2">Link Externo</label>
@@ -730,12 +1320,30 @@ function NewsManager() {
         {items.map(i => (
           <div key={i.id} className="bg-white p-4 rounded-xl border border-slate-100 flex justify-between items-center group shadow-sm">
             <div className="flex items-center gap-4">
-              <span className="text-[9px] font-bold text-slate-400 uppercase tracking-widest bg-slate-50 w-20 text-center py-1 rounded-md">{i.type}</span>
-              <h5 className="font-bold text-slate-800 truncate max-w-xs">{i.title}</h5>
+              <div className="w-12 h-12 rounded-lg bg-slate-100 overflow-hidden shrink-0 border border-slate-50">
+                {i.mediaUrl ? (
+                  <img src={getDirectLink(i.mediaUrl)} className="w-full h-full object-cover" referrerPolicy="no-referrer" />
+                ) : (
+                  <div className="w-full h-full flex items-center justify-center text-slate-300">
+                    <ImageIcon size={16} />
+                  </div>
+                )}
+              </div>
+              <div className="flex flex-col">
+                <span className="text-[7px] font-black text-slate-400 uppercase tracking-[0.2em]">{i.type}</span>
+                <h5 className="font-bold text-slate-800 truncate max-w-xs">{i.title}</h5>
+              </div>
             </div>
-            <button onClick={() => deleteDoc(doc(db, 'news', i.id!))} className="text-slate-300 hover:text-red-500 transition-colors">
-              <Trash2 size={16} />
-            </button>
+            <div className="flex items-center gap-2">
+              {i.externalLink && (
+                <a href={i.externalLink} target="_blank" rel="noopener noreferrer" className="p-2 text-slate-300 hover:text-primary transition-colors">
+                  <ExternalLink size={16} />
+                </a>
+              )}
+              <button onClick={() => deleteDoc(doc(db, 'news', i.id!))} className="text-slate-300 hover:text-red-500 transition-colors p-2">
+                <Trash2 size={16} />
+              </button>
+            </div>
           </div>
         ))}
       </div>
@@ -861,3 +1469,443 @@ function MessagesManager() {
     </div>
   );
 }
+
+function ExtrasManager() {
+  const [faqs, setFaqs] = useState<FAQ[]>([]);
+  const [alerts, setAlerts] = useState<AlertBanner[]>([]);
+  
+  const [newFaq, setNewFaq] = useState<Partial<FAQ>>({ question: '', answer: '' });
+  const [newAlert, setNewAlert] = useState<Partial<AlertBanner>>({ message: '', type: 'info', isActive: true });
+
+  useEffect(() => {
+    const unsubFaqs = onSnapshot(collection(db, 'faqs'), (snap) => {
+      setFaqs(snap.docs.map(d => ({ id: d.id, ...d.data() } as FAQ)));
+    });
+    const unsubAlerts = onSnapshot(collection(db, 'alerts'), (snap) => {
+      setAlerts(snap.docs.map(d => ({ id: d.id, ...d.data() } as AlertBanner)));
+    });
+    return () => { unsubFaqs(); unsubAlerts(); };
+  }, []);
+
+  const addFaq = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!newFaq.question || !newFaq.answer) return;
+    await addDoc(collection(db, 'faqs'), newFaq);
+    setNewFaq({ question: '', answer: '' });
+  };
+
+  const addAlert = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!newAlert.message) return;
+    await addDoc(collection(db, 'alerts'), newAlert);
+    setNewAlert({ message: '', type: 'info', isActive: true });
+  };
+
+  const deleteFaq = async (id: string) => {
+    if (confirm('¿Eliminar FAQ?')) await deleteDoc(doc(db, 'faqs', id));
+  };
+
+  const deleteAlert = async (id: string) => {
+    if (confirm('¿Eliminar Aviso?')) await deleteDoc(doc(db, 'alerts', id));
+  };
+
+  const toggleAlertActive = async (id: string, currentStatus: boolean) => {
+    await updateDoc(doc(db, 'alerts', id), { isActive: !currentStatus });
+  };
+
+  return (
+    <div className="space-y-12">
+      {/* Alert Manager */}
+      <div className="sleek-card border-l-4 border-l-amber-500">
+        <div className="mb-6">
+          <h3 className="text-xl font-bold flex items-center gap-2"><AlertTriangle size={20} className="text-amber-500"/> Avisos Importantes (Banner)</h3>
+          <p className="text-slate-500 text-sm">Gestiona notificaciones urgentes que aparecen en la parte superior del inicio.</p>
+        </div>
+
+        <form onSubmit={addAlert} className="space-y-4 mb-8">
+          <div className="flex flex-col md:flex-row gap-4">
+            <select 
+              value={newAlert.type} 
+              onChange={e => setNewAlert({...newAlert, type: e.target.value as any})}
+              className="px-4 py-2.5 bg-slate-50 border border-slate-100 rounded-lg text-sm md:w-32 focus:ring-2 focus:ring-primary"
+            >
+              <option value="info">Info</option>
+              <option value="warning">Alerta</option>
+              <option value="danger">Peligro</option>
+            </select>
+            <input 
+              required 
+              placeholder="Mensaje del aviso (ej. Suspensión de clases mañana)" 
+              value={newAlert.message || ''} 
+              onChange={e => setNewAlert({...newAlert, message: e.target.value})}
+              className="flex-grow px-4 py-2.5 bg-slate-50 border border-slate-100 rounded-lg outline-none focus:ring-2 focus:ring-secondary/20 text-sm"
+            />
+            <button type="submit" className="bg-amber-500 text-white px-6 py-2.5 rounded-lg font-bold hover:bg-amber-600 transition-all flex items-center gap-2">
+              <Plus size={18} /> Agregar 
+            </button>
+          </div>
+        </form>
+
+        <div className="space-y-3">
+          {alerts.map(a => (
+            <div key={a.id} className={`p-4 rounded-xl border flex items-center justify-between ${a.isActive ? 'bg-amber-50 border-amber-200' : 'bg-slate-50 border-slate-200 opacity-60'}`}>
+              <div className="flex items-center gap-3">
+                <div onClick={() => toggleAlertActive(a.id!, a.isActive)} className={`w-10 h-6 flex items-center rounded-full p-1 cursor-pointer transition-colors ${a.isActive ? 'bg-amber-500' : 'bg-slate-300'}`}>
+                  <div className={`bg-white w-4 h-4 rounded-full shadow-md transform transition-transform ${a.isActive ? 'translate-x-4' : ''}`}></div>
+                </div>
+                <span className={`text-xs font-bold uppercase tracking-wider px-2 py-1 rounded ${a.type === 'danger' ? 'bg-red-100 text-red-600' : a.type === 'warning' ? 'bg-amber-100 text-amber-600' : 'bg-blue-100 text-blue-600'}`}>{a.type}</span>
+                <span className="text-sm font-medium">{a.message}</span>
+              </div>
+              <button onClick={() => deleteAlert(a.id!)} className="text-slate-400 hover:text-red-500 transition-colors p-2"><Trash2 size={16}/></button>
+            </div>
+          ))}
+          {alerts.length === 0 && <p className="text-center text-slate-400 text-sm italic">No hay avisos configurados.</p>}
+        </div>
+      </div>
+
+      {/* FAQ Manager */}
+      <div className="sleek-card">
+        <div className="mb-6">
+          <h3 className="text-xl font-bold flex items-center gap-2"><HelpCircle size={20} className="text-blue-500"/> Preguntas Frecuentes (FAQ)</h3>
+          <p className="text-slate-500 text-sm">Añade respuestas a las dudas más comunes de padres y alumnos.</p>
+        </div>
+
+        <form onSubmit={addFaq} className="space-y-4 mb-8">
+          <input 
+            required 
+            placeholder="Pregunta (ej. ¿Cuáles son los requisitos de inscripción?)" 
+            value={newFaq.question || ''} 
+            onChange={e => setNewFaq({...newFaq, question: e.target.value})}
+            className="w-full px-4 py-2.5 bg-slate-50 border border-slate-100 rounded-lg outline-none focus:ring-2 focus:ring-secondary/20 text-sm"
+          />
+          <textarea 
+            required
+            placeholder="Respuesta detallada..." 
+            value={newFaq.answer || ''} 
+            onChange={e => setNewFaq({...newFaq, answer: e.target.value})}
+            className="w-full px-4 py-2.5 bg-slate-50 border border-slate-100 rounded-lg outline-none focus:ring-2 focus:ring-secondary/20 text-sm h-24 resize-none"
+          />
+          <button type="submit" className="bg-primary text-white px-6 py-2.5 rounded-lg font-bold flex items-center gap-2 hover:bg-secondary transition-all shadow-md">
+             Agregar FAQ
+          </button>
+        </form>
+
+        <div className="space-y-4">
+          {faqs.map(faq => (
+            <div key={faq.id} className="bg-white border text-sm border-slate-200 p-4 rounded-xl relative group">
+              <h4 className="font-bold text-slate-800 pr-8">{faq.question}</h4>
+              <p className="text-slate-500 mt-2 whitespace-pre-wrap">{faq.answer}</p>
+              <button onClick={() => deleteFaq(faq.id!)} className="absolute top-4 right-4 text-slate-300 hover:text-red-500 opacity-0 group-hover:opacity-100 transition-opacity">
+                <Trash2 size={16}/>
+              </button>
+            </div>
+          ))}
+          {faqs.length === 0 && <p className="text-center text-slate-400 text-sm italic">Aún no hay preguntas frecuentes.</p>}
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function GalleryManager() {
+  const [items, setItems] = useState<GalleryImage[]>([]);
+  const [bulkInput, setBulkInput] = useState('');
+  const [newItem, setNewItem] = useState<{url: string, type: 'image' | 'video', title: string, description: string}>({
+    url: '',
+    type: 'image',
+    title: '',
+    description: ''
+  });
+  const [mode, setMode] = useState<'single' | 'bulk'>('single');
+  const [loading, setLoading] = useState(false);
+  const [deleteId, setDeleteId] = useState<string | null>(null);
+
+  useEffect(() => {
+    return onSnapshot(query(collection(db, 'gallery'), orderBy('createdAt', 'desc')), (snap) => {
+      setItems(snap.docs.map(d => ({ id: d.id, ...d.data() } as GalleryImage)));
+    });
+  }, []);
+
+  const handleAddSingle = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!newItem.url) return;
+    
+    setLoading(true);
+    try {
+      await addDoc(collection(db, 'gallery'), {
+        ...newItem,
+        caption: newItem.title, // Backward compatibility
+        createdAt: Date.now()
+      });
+      setNewItem({ url: '', type: 'image', title: '', description: '' });
+      alert('Añadido con éxito');
+    } catch (err) {
+      handleFirestoreError(err, OperationType.WRITE, 'gallery', auth);
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const handleBulkAdd = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!bulkInput.trim()) return;
+    
+    setLoading(true);
+    const lines = bulkInput.trim().split('\n');
+    let addedCount = 0;
+
+    for (const line of lines) {
+      if (!line.trim()) continue;
+      
+      let url = line.trim();
+      let title = '';
+      
+      if (line.includes('|')) {
+        const parts = line.split('|');
+        url = parts[0].trim();
+        title = parts[1].trim();
+      }
+
+      if (url) {
+        try {
+          await addDoc(collection(db, 'gallery'), {
+            url,
+            caption: title,
+            title,
+            type: (getYouTubeEmbedId(url) || getVimeoEmbedId(url)) ? 'video' : 'image',
+            createdAt: Date.now()
+          });
+          addedCount++;
+        } catch (err) {
+          console.error('Error adding item:', url, err);
+          handleFirestoreError(err, OperationType.WRITE, 'gallery', auth);
+        }
+      }
+    }
+
+    setBulkInput('');
+    setLoading(false);
+    alert(`${addedCount} elementos añadidos con éxito.`);
+  };
+
+  const confirmDelete = async () => {
+    if (!deleteId) return;
+    try {
+      await deleteDoc(doc(db, 'gallery', deleteId));
+      setDeleteId(null);
+    } catch (err) {
+      handleFirestoreError(err, OperationType.DELETE, 'gallery', auth);
+    }
+  };
+
+  const updateField = async (id: string, field: string, value: string) => {
+    await updateDoc(doc(db, 'gallery', id), { [field]: value });
+  };
+
+  return (
+    <div className="space-y-8 pb-20">
+      <div className="sleek-card">
+        <div className="mb-6 flex items-center justify-between">
+          <div>
+            <h3 className="text-xl font-bold">Gestión de Galería</h3>
+            <p className="text-slate-500 text-sm">Organiza fotos y videos escolares.</p>
+          </div>
+          <div className="flex bg-slate-100 p-1 rounded-xl">
+             <button 
+               onClick={() => setMode('single')}
+               className={`px-4 py-2 rounded-lg text-xs font-bold transition-all ${mode === 'single' ? 'bg-white shadow-sm text-primary' : 'text-slate-500'}`}
+             >
+               Individual
+             </button>
+             <button 
+               onClick={() => setMode('bulk')}
+               className={`px-4 py-2 rounded-lg text-xs font-bold transition-all ${mode === 'bulk' ? 'bg-white shadow-sm text-primary' : 'text-slate-500'}`}
+             >
+               Masivo
+             </button>
+          </div>
+        </div>
+
+        {mode === 'single' ? (
+          <form onSubmit={handleAddSingle} className="space-y-4">
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+              <div className="space-y-1">
+                <label className="text-[10px] font-bold text-slate-400 uppercase tracking-widest px-2">Tipo</label>
+                <select 
+                  value={newItem.type}
+                  onChange={e => setNewItem({...newItem, type: e.target.value as any})}
+                  className="w-full px-4 py-2.5 bg-slate-100 border border-transparent rounded-xl outline-none focus:ring-2 focus:ring-secondary/20 text-sm"
+                >
+                  <option value="image">Imagen</option>
+                  <option value="video">Video (YouTube/Vimeo)</option>
+                </select>
+              </div>
+              <div className="space-y-1">
+                <label className="text-[10px] font-bold text-slate-400 uppercase tracking-widest px-2">Título</label>
+                <input 
+                  type="text"
+                  placeholder="Título del contenido"
+                  value={newItem.title}
+                  onChange={e => setNewItem({...newItem, title: e.target.value})}
+                  className="w-full px-4 py-2.5 bg-slate-100 border border-transparent rounded-xl outline-none focus:ring-2 focus:ring-secondary/20 text-sm"
+                />
+              </div>
+            </div>
+            <div className="space-y-1">
+              <label className="text-[10px] font-bold text-slate-400 uppercase tracking-widest px-2">URL del Recurso</label>
+              <input 
+                type="text"
+                required
+                placeholder={newItem.type === 'image' ? "URL de Google Drive o Link directo..." : "Link de YouTube o Vimeo..."}
+                value={newItem.url}
+                onChange={e => setNewItem({...newItem, url: e.target.value})}
+                className="w-full px-4 py-2.5 bg-slate-100 border border-transparent rounded-xl outline-none focus:ring-2 focus:ring-secondary/20 text-sm font-mono"
+              />
+            </div>
+            <div className="space-y-1">
+              <label className="text-[10px] font-bold text-slate-400 uppercase tracking-widest px-2">Descripción (Opcional)</label>
+              <textarea 
+                placeholder="Breve explicación del momento..."
+                value={newItem.description}
+                onChange={e => setNewItem({...newItem, description: e.target.value})}
+                className="w-full px-4 py-2.5 bg-slate-100 border border-transparent rounded-xl outline-none focus:ring-2 focus:ring-secondary/20 text-sm h-20"
+              />
+            </div>
+            <button 
+              type="submit"
+              disabled={loading || !newItem.url}
+              className="bg-primary text-white px-8 py-3 rounded-xl font-bold flex items-center gap-2 hover:bg-secondary transition-all shadow-md disabled:opacity-50"
+            >
+              {loading ? 'Añadiendo...' : <><Plus size={18} /> Añadir Elemento</>}
+            </button>
+          </form>
+        ) : (
+          <form onSubmit={handleBulkAdd} className="space-y-4">
+            <div className="space-y-1">
+              <label className="text-[10px] font-bold text-slate-400 uppercase tracking-widest px-2">Carga Masiva (URL | Título)</label>
+              <textarea 
+                placeholder="URL | Título uno por línea..." 
+                value={bulkInput}
+                onChange={e => setBulkInput(e.target.value)}
+                className="w-full px-4 py-3 bg-slate-100 border border-transparent rounded-xl outline-none focus:ring-2 focus:ring-secondary/20 text-sm h-32 font-mono"
+              />
+              <p className="text-[10px] text-slate-400 px-2 mt-1 italic">Detectaremos automáticamente si es foto o video de YouTube.</p>
+            </div>
+            <button 
+              type="submit" 
+              disabled={loading || !bulkInput.trim()}
+              className="bg-primary text-white px-8 py-3 rounded-xl font-bold flex items-center gap-2 hover:bg-secondary transition-all shadow-md disabled:opacity-50"
+            >
+              {loading ? 'Procesando...' : <><Plus size={18} /> Añadir Varios</>}
+            </button>
+          </form>
+        )}
+      </div>
+
+      <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-6">
+        {items.map(item => (
+          <div key={item.id} className="sleek-card group overflow-hidden flex flex-col">
+            <div className="aspect-square rounded-lg overflow-hidden mb-4 bg-slate-100 relative">
+              {item.type === 'video' ? (
+                <div className="w-full h-full bg-slate-900 flex items-center justify-center relative">
+                   {getYouTubeEmbedId(item.url) ? (
+                      <img src={`https://img.youtube.com/vi/${getYouTubeEmbedId(item.url)}/hqdefault.jpg`} className="w-full h-full object-cover opacity-60" />
+                   ) : (
+                      <Video className="text-white/20" size={48} />
+                   )}
+                   <div className="absolute inset-0 flex items-center justify-center">
+                      <div className="w-10 h-10 bg-white/20 backdrop-blur-md rounded-full flex items-center justify-center text-white border border-white/30">
+                         <Play size={20} fill="currentColor" className="ml-0.5" />
+                      </div>
+                   </div>
+                </div>
+              ) : (
+                <img 
+                  src={getDirectLink(item.url)} 
+                  alt={item.title || item.caption} 
+                  className="w-full h-full object-cover group-hover:scale-105 transition-transform"
+                  referrerPolicy="no-referrer"
+                />
+              )}
+              <button 
+                onClick={() => setDeleteId(item.id!)}
+                className="absolute top-2 right-2 p-1.5 bg-white/90 text-red-500 rounded-lg opacity-0 group-hover:opacity-100 transition-opacity shadow-sm"
+              >
+                <Trash2 size={14} />
+              </button>
+              <div className="absolute top-2 left-2 bg-white/90 px-2 py-0.5 rounded-lg text-[9px] font-black uppercase tracking-widest text-primary border border-slate-100">
+                 {item.type || 'image'}
+              </div>
+            </div>
+            <div className="space-y-3 flex-grow flex flex-col">
+              <div className="space-y-1">
+                 <label className="text-[9px] font-bold text-slate-400 uppercase tracking-widest">Título</label>
+                 <input 
+                   type="text"
+                   defaultValue={item.title || item.caption}
+                   placeholder="Sin título..."
+                   onBlur={(e) => updateField(item.id!, 'title', e.target.value)}
+                   className="text-xs font-bold w-full bg-transparent border-b border-transparent focus:border-slate-200 outline-none transition-all py-1"
+                 />
+              </div>
+              <div className="space-y-1">
+                 <label className="text-[9px] font-bold text-slate-400 uppercase tracking-widest">Descripción</label>
+                 <textarea 
+                   defaultValue={item.description || ''}
+                   placeholder="Sin descripción..."
+                   onBlur={(e) => updateField(item.id!, 'description', e.target.value)}
+                   className="text-[10px] w-full bg-transparent border border-transparent focus:border-slate-200 focus:bg-slate-50 rounded-lg outline-none transition-all p-1 resize-none h-12"
+                 />
+              </div>
+              <span className="text-[9px] text-slate-400 italic mt-auto pt-2 border-t border-slate-50">
+                {new Date(item.createdAt).toLocaleDateString()}
+              </span>
+            </div>
+          </div>
+        ))}
+        {items.length === 0 && (
+          <div className="col-span-full py-12 text-center bg-slate-50 rounded-2xl border-2 border-dashed border-slate-100">
+            <ImageIcon size={48} className="mx-auto text-slate-200 mb-3" />
+            <p className="text-slate-400 text-sm italic">Aún no hay elementos en la galería.</p>
+          </div>
+        )}
+      </div>
+
+      <AnimatePresence>
+        {deleteId && (
+          <div className="fixed inset-0 z-[100] flex items-center justify-center p-4 bg-slate-900/60 backdrop-blur-sm">
+            <motion.div 
+              initial={{ scale: 0.9, opacity: 0 }}
+              animate={{ scale: 1, opacity: 1 }}
+              exit={{ scale: 0.9, opacity: 0 }}
+              className="bg-white rounded-3xl p-8 max-w-sm w-full shadow-2xl text-center"
+            >
+              <div className="w-16 h-16 bg-red-50 text-red-500 rounded-full flex items-center justify-center mx-auto mb-6">
+                <AlertTriangle size={32} />
+              </div>
+              <h4 className="text-xl font-bold mb-2">¿Eliminar elemento?</h4>
+              <p className="text-slate-500 text-sm mb-8 leading-relaxed">
+                Esta acción borrará permanentemente este contenido de la galería escolar.
+              </p>
+              <div className="grid grid-cols-2 gap-4">
+                <button 
+                  onClick={() => setDeleteId(null)}
+                  className="px-4 py-3 bg-slate-100 text-slate-600 font-bold rounded-xl hover:bg-slate-200 transition-all"
+                >
+                  Cancelar
+                </button>
+                <button 
+                  onClick={confirmDelete}
+                  className="px-4 py-3 bg-red-500 text-white font-bold rounded-xl hover:bg-red-600 shadow-lg shadow-red-500/20 transition-all"
+                >
+                  Eliminar
+                </button>
+              </div>
+            </motion.div>
+          </div>
+        )}
+      </AnimatePresence>
+    </div>
+  );
+}
+

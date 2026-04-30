@@ -3,70 +3,138 @@ service cloud.firestore {
   match /databases/{database}/documents {
     
     // ===============================================================
+    // Global Safety Net
+    // ===============================================================
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // ===============================================================
     // Helper Functions
     // ===============================================================
     
-    function isAuthenticated() {
+    function isSignedIn() {
       return request.auth != null;
     }
-    
-    function isAdmin() {
-      return isAuthenticated() && (
-        get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role == 'admin' ||
-        (request.auth.token.email == "givan3672@gmail.com" && request.auth.token.email_verified == true)
+
+    function isSuperAdmin() {
+      return isSignedIn() && 
+             request.auth.token.email == "givan3672@gmail.com" && 
+             request.auth.token.email_verified == true;
+    }
+
+    function isDocAdmin() {
+      // NOTE: This uses get() which costs! 
+      // Avoid calling this in loops or for users self-lookup.
+      return isSignedIn() && (
+        isSuperAdmin() || 
+        get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role == 'admin'
       );
     }
-    
-    function isValidEmail(email) {
-      return email is string && email.matches("^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\\.[a-zA-Z]{2,}$");
+
+    function isValidId(id) {
+      return id is string && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
     }
 
-    function isValidUrl(url) {
-      return url is string && (url.matches("^https://.*") || url.matches("^http://.*"));
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    // Validation Helpers
+    function isValidNews(data) {
+      return data.title is string && data.title.size() <= 200 &&
+             data.content is string && data.content.size() <= 10000 &&
+             data.type in ['photo', 'video', 'pdf', 'link', 'thought'] &&
+             data.date is string;
     }
 
     // ===============================================================
-    // Rules
+    // Collection Rules
     // ===============================================================
 
-    // Public Collections (Read for everyone, Write for Admin - relaxed for manual login)
-    match /student_life/{id} {
-      allow read, write: if true;
+    // Public CMS (Institutional Content)
+    match /news/{newsId} {
+      allow get: if isValidId(newsId);
+      allow list: if true;
+      allow create: if isDocAdmin() && isValidNews(incoming()) && incoming().date == request.time;
+      allow update: if isDocAdmin() && (
+        // Action: Generic Edit
+        incoming().diff(existing()).affectedKeys().hasOnly(['title', 'content', 'type', 'mediaUrl', 'externalLink']) &&
+        isValidNews(incoming())
+      );
+      allow delete: if isDocAdmin();
     }
-    
-    match /grades/{id} {
-      allow read, write: if true;
+
+    match /events/{eventId} {
+      allow get: if isValidId(eventId);
+      allow list: if true;
+      allow create, update, delete: if isDocAdmin();
     }
-    
-    match /subjects/{id} {
-      allow read, write: if true;
+
+    match /gallery/{imageId} {
+      allow get: if isValidId(imageId);
+      allow list: if true;
+      allow create, delete: if isDocAdmin();
     }
-    
-    match /projects/{id} {
-      allow read, write: if true;
+
+    match /student_life/{itemId} {
+      allow get: if isValidId(itemId);
+      allow list: if true;
+      allow create, update, delete: if isDocAdmin();
     }
-    
-    match /news/{id} {
-      allow read, write: if true;
+
+    match /projects/{projectId} {
+      allow get: if isValidId(projectId);
+      allow list: if true;
+      allow create, update, delete: if isDocAdmin();
     }
-    
-    match /events/{id} {
-      allow read, write: if true;
+
+    match /grades/{gradeId} {
+      allow get: if isValidId(gradeId);
+      allow list: if true;
+      allow create, update, delete: if isDocAdmin();
     }
-    
+
+    match /subjects/{subjectId} {
+      allow get: if isValidId(subjectId);
+      allow list: if true;
+      allow create, update, delete: if isDocAdmin();
+    }
+
+    match /faqs/{faqId} {
+      allow get: if isValidId(faqId);
+      allow list: if true;
+      allow create, update, delete: if isDocAdmin();
+    }
+
+    match /alerts/{alertId} {
+      allow get: if isValidId(alertId);
+      allow list: if true;
+      allow create, update, delete: if isDocAdmin();
+    }
+
     match /config/general {
-      allow read, write: if true;
+      allow read: if true;
+      allow write: if isDocAdmin();
     }
 
-    // Contact Messages (Create for everyone, Read/Delete for Admin)
-    match /contact_messages/{id} {
-      allow create, read, delete: if true;
+    // Contact Messages
+    match /contact_messages/{messageId} {
+      allow create: if true;
+      allow read, delete: if isDocAdmin();
     }
 
-    // User Management
+    // User Management (CRITICAL: Fix recursion)
     match /users/{uid} {
-      allow read: if isAuthenticated() && (request.auth.uid == uid || isAdmin());
-      allow write: if isAdmin();
+      // Users can read themselves without calling isDocAdmin()
+      allow read: if isSignedIn() && (request.auth.uid == uid || isSuperAdmin());
+      
+      // Manage users
+      allow write: if isSuperAdmin();
     }
   }
 }

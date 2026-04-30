@@ -1,26 +1,110 @@
 import React, { useState, useEffect } from 'react';
 import { motion } from 'motion/react';
 import { collection, query, orderBy, onSnapshot } from 'firebase/firestore';
-import { db } from '../firebase';
+import { db, auth } from '../firebase';
+import { handleFirestoreError, OperationType } from '../lib/errorHandlers';
 import { 
   Newspaper, Quote, Image as ImageIcon, Video, 
   FileText, Link as LinkIcon,
-  Share2, Play
+  Share2, Play, Twitter, Facebook, Copy, Check, X
 } from 'lucide-react';
 import { NewsItem } from '../types';
 import { format } from 'date-fns';
 import { es } from 'date-fns/locale';
+import { getDirectLink, getYouTubeEmbedId } from '../lib/utils';
+import { AnimatePresence } from 'motion/react';
+
+import LoadingScreen from './LoadingScreen';
+
+function ShareDropdown({ item, onClose }: { item: NewsItem, onClose: () => void }) {
+  const [copied, setCopied] = useState(false);
+  const shareUrl = window.location.origin + '?tab=noticias&newsId=' + item.id;
+  const shareText = `Mira esta noticia: ${item.title}`;
+
+  const copyToClipboard = () => {
+    navigator.clipboard.writeText(shareUrl);
+    setCopied(true);
+    setTimeout(() => setCopied(false), 2000);
+  };
+
+  const shareFacebook = () => {
+    window.open(`https://www.facebook.com/sharer/sharer.php?u=${encodeURIComponent(shareUrl)}`, '_blank');
+  };
+
+  const shareTwitter = () => {
+    window.open(`https://twitter.com/intent/tweet?url=${encodeURIComponent(shareUrl)}&text=${encodeURIComponent(shareText)}`, '_blank');
+  };
+
+  return (
+    <motion.div
+      initial={{ opacity: 0, scale: 0.95, y: -10 }}
+      animate={{ opacity: 1, scale: 1, y: 0 }}
+      exit={{ opacity: 0, scale: 0.95, y: -10 }}
+      className="absolute right-0 top-full mt-2 w-48 bg-white rounded-xl shadow-2xl border border-slate-100 z-50 p-2 overflow-hidden"
+    >
+      <div className="flex justify-between items-center px-3 py-2 mb-1 border-b border-slate-50">
+        <span className="text-[10px] font-bold text-slate-400 uppercase tracking-widest">Compartir</span>
+        <button onClick={onClose} className="text-slate-400 hover:text-slate-600">
+          <X size={14} />
+        </button>
+      </div>
+      <div className="space-y-1">
+        <button 
+          onClick={copyToClipboard}
+          className="w-full flex items-center gap-3 px-3 py-2 text-xs font-medium text-slate-600 hover:bg-slate-50 rounded-lg transition-colors"
+        >
+          {copied ? <Check size={14} className="text-green-500" /> : <Copy size={14} />}
+          {copied ? '¡Copiado!' : 'Copiar enlace'}
+        </button>
+        <button 
+          onClick={shareFacebook}
+          className="w-full flex items-center gap-3 px-3 py-2 text-xs font-medium text-slate-600 hover:bg-slate-50 rounded-lg transition-colors"
+        >
+          <Facebook size={14} className="text-[#1877F2]" />
+          Facebook
+        </button>
+        <button 
+          onClick={shareTwitter}
+          className="w-full flex items-center gap-3 px-3 py-2 text-xs font-medium text-slate-600 hover:bg-slate-50 rounded-lg transition-colors"
+        >
+          <Twitter size={14} className="text-[#1DA1F2]" />
+          Twitter
+        </button>
+      </div>
+    </motion.div>
+  );
+}
 
 export default function NewsView() {
   const [news, setNews] = useState<NewsItem[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [sharingId, setSharingId] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!loading && news.length > 0) {
+      const params = new URLSearchParams(window.location.search);
+      const newsId = params.get('newsId');
+      if (newsId) {
+        const element = document.getElementById(`news-${newsId}`);
+        if (element) {
+          setTimeout(() => {
+            element.scrollIntoView({ behavior: 'smooth', block: 'start' });
+          }, 800);
+        }
+      }
+    }
+  }, [loading, news]);
 
   useEffect(() => {
     const q = query(collection(db, 'news'), orderBy('date', 'desc'));
     const unsub = onSnapshot(q, (snap) => {
       setNews(snap.docs.map(d => ({ id: d.id, ...d.data() } as NewsItem)));
-    });
+      setLoading(false);
+    }, (err) => handleFirestoreError(err, OperationType.LIST, 'news', auth));
     return () => unsub();
   }, []);
+
+  if (loading) return <LoadingScreen />;
 
   return (
     <motion.div 
@@ -37,6 +121,7 @@ export default function NewsView() {
         {news.map((item, index) => (
           <motion.div 
             key={item.id}
+            id={`news-${item.id}`}
             initial={{ opacity: 0, x: -20 }}
             whileInView={{ opacity: 1, x: 0 }}
             viewport={{ once: true }}
@@ -46,7 +131,15 @@ export default function NewsView() {
             {/* Timeline dot */}
             <div className="absolute -left-[41px] top-0 w-4 h-4 rounded-full border-4 border-white bg-secondary shadow-sm"></div>
             
-            <div className="sleek-card">
+            <div 
+              className="sleek-card cursor-pointer hover:shadow-xl transition-shadow"
+              onClick={() => {
+                if (item.externalLink && item.externalLink.trim() !== '') {
+                  const url = item.externalLink.startsWith('http') ? item.externalLink : `https://${item.externalLink}`;
+                  window.open(url, '_blank');
+                }
+              }}
+            >
               <div className="flex justify-between items-start mb-4">
                  <span className="text-[10px] font-bold uppercase tracking-widest px-2 py-1 bg-slate-100 rounded text-slate-500">
                     {item.type}
@@ -60,19 +153,18 @@ export default function NewsView() {
               
               {item.mediaUrl && (
                 <div className="mb-6 rounded-xl overflow-hidden border">
-                  {item.type === 'video' ? (
-                     <div className="aspect-video relative group cursor-pointer" onClick={() => window.open(item.mediaUrl, '_blank')}>
-                        {item.mediaUrl.includes('v=') && (
-                          <img src={`https://img.youtube.com/vi/${item.mediaUrl.split('v=')[1]}/hqdefault.jpg`} className="w-full h-full object-cover" />
-                        )}
-                        <div className="absolute inset-0 bg-black/30 flex items-center justify-center">
-                           <div className="w-12 h-12 bg-white text-primary rounded-full shadow-xl flex items-center justify-center group-hover:scale-110 transition-transform">
-                              <Play size={24} className="ml-1" />
-                           </div>
-                        </div>
-                     </div>
+                  {getYouTubeEmbedId(item.mediaUrl) ? (
+                    <div className="aspect-video">
+                      <iframe
+                        src={`https://www.youtube.com/embed/${getYouTubeEmbedId(item.mediaUrl)}`}
+                        className="w-full h-full border-0"
+                        allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture"
+                        allowFullScreen
+                        title={item.title}
+                      />
+                    </div>
                   ) : (
-                    <img src={item.mediaUrl} className="w-full max-h-[400px] object-cover" referrerPolicy="no-referrer" />
+                    <img src={getDirectLink(item.mediaUrl)} className="w-full max-h-[400px] object-cover" referrerPolicy="no-referrer" />
                   )}
                 </div>
               )}
@@ -96,10 +188,26 @@ export default function NewsView() {
                     <FileText size={14} /> Ver Documento PDF
                   </button>
                 )}
-                <button className="flex items-center gap-2 ml-auto text-slate-400 hover:text-primary transition-colors">
-                  <Share2 size={14} />
-                  <span className="text-[10px] font-bold uppercase tracking-widest">Compartir</span>
-                </button>
+                <div className="relative ml-auto">
+                  <button 
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      setSharingId(sharingId === item.id ? null : item.id!);
+                    }}
+                    className={`flex items-center gap-2 transition-colors ${sharingId === item.id ? 'text-primary' : 'text-slate-400 hover:text-primary'}`}
+                  >
+                    <Share2 size={14} />
+                    <span className="text-[10px] font-bold uppercase tracking-widest">Compartir</span>
+                  </button>
+                  <AnimatePresence>
+                    {sharingId === item.id && (
+                      <ShareDropdown 
+                        item={item} 
+                        onClose={() => setSharingId(null)} 
+                      />
+                    )}
+                  </AnimatePresence>
+                </div>
               </div>
             </div>
           </motion.div>
